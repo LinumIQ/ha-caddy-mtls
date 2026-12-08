@@ -9,5 +9,5 @@
 # Home Assistant Core and its test fixtures, of the same release
 pytest-homeassistant==2026.11.0
 # The Supervisor client that release of Core pins (hassio/manifest.json)
-aiohasupervisor==0.8.1
+aiohasupervisor==0.11.0
 ruff==0.17.6
