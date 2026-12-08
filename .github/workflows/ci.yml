@@ -1,0 +1,60 @@
+---
+name: CI
+
+# The checks of the app (caddy-mtls/) and of the integration
+# (custom_components/caddy_mtls/), run by the reusable workflows of
+# LinumIQ/ha-shared at the commit pinned in shared.lock. The `uses:` pins are
+# moved together with shared.lock by `scripts/sync-shared.sh --update`, never
+# by hand (`scripts/sync-shared.sh --check`, run by the app job, fails when
+# they differ).
+#
+# A tag v* (the integration's release) runs only the integration's checks,
+# including "the tag equals manifest.json's version". publish.yml starts
+# after this workflow succeeded for a push to main.
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+  pull_request:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions: {}
+
+# A new push to a pull request cancels its older run; every push to main and
+# every tag gets a run of its own (publish.yml waits for it).
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: App
+    if: github.ref_type != 'tag'
+    permissions:
+      contents: read
+    uses: LinumIQ/ha-shared/.github/workflows/app-ci.yml@7adc65046a17161f5a3873c958a6327872f97e85 # shared.lock
+    with:
+      app: caddy-mtls
+      # The panel tests are skipped without the panel's dependencies; here
+      # they are installed, so a missing one is a failure.
+      unit-tests-env: |
+        CADDY_MTLS_TESTS_REQUIRE_PANEL=1
+      # Boots the image and validates the rendered Caddyfile (every pinned
+      # DNS provider module included); then apparmor.txt in enforce mode
+      # while the image boots (no denial allowed).
+      image-tests: |
+        bash caddy-mtls/tests/smoke.sh "${IMAGE}"
+        bash caddy-mtls/tests/apparmor-smoke.sh "${IMAGE}" caddy-mtls/apparmor.txt
+
+  integration:
+    name: Integration
+    permissions:
+      contents: read
+    uses: LinumIQ/ha-shared/.github/workflows/integration-ci.yml@7adc65046a17161f5a3873c958a6327872f97e85 # shared.lock
+    with:
+      domain: caddy_mtls

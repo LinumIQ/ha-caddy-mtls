@@ -1,0 +1,15 @@
+{
+  "domain": "caddy_mtls",
+  "name": "Caddy mTLS Proxy",
+  "after_dependencies": ["hassio"],
+  "categories": ["computers_network.routers_network"],
+  "codeowners": ["@LinumIQ"],
+  "config_flow": true,
+  "documentation": "https://github.com/LinumIQ/ha-caddy-mtls",
+  "integration_type": "service",
+  "iot_class": "local_polling",
+  "issue_tracker": "https://github.com/LinumIQ/ha-caddy-mtls/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "1.0.0"
+}

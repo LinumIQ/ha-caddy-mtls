@@ -1,0 +1,12 @@
+# What the integration's tests and lint need, pinned exactly. requirements.txt
+# is compiled from this file with hashes (run from the repository root):
+#   uv pip compile --universal --python-version 3.14.2 --generate-hashes \
+#     tests/requirements.in -o tests/requirements.txt
+# and installed with: python -m pip install --require-hashes -r tests/requirements.txt
+
+# Home Assistant Core and its test fixtures, of the same release
+pytest-homeassistant==2026.12.1
+# The Supervisor client of Core's hassio integration (its manifest.json pins it;
+# Core installs it only when the integration loads)
+aiohasupervisor==0.11.0
+ruff==0.17.6

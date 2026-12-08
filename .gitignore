@@ -1,0 +1,21 @@
+# OS / editor cruft
+.DS_Store
+Thumbs.db
+*.swp
+*~
+
+# Backups & local notes that should not ship
+*.bak
+.nocommit
+
+# Local state
+.vscode/*.log
+
+# Coredumps, Python caches and tool state that should never ship
+core.*
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.coverage
+.venv/

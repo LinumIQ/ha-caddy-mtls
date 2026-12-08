@@ -1,0 +1,63 @@
+---
+name: Validate
+
+# The two checks the Home Assistant Marketplace catalog (hacs/default) asks
+# for, in the form its documentation shows: the HACS action and hassfest.
+# Both must pass without `ignore` and without a warning about the brand
+# images before the repository is submitted, and the submission links a
+# successful run of each.
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: "0 0 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  hacs:
+    name: HACS
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      # Reads the repository through the GitHub API (description, topics,
+      # issues, licence, hacs.json, manifest.json, brand/icon.png). It
+      # validates public repositories only.
+      - name: HACS validation
+        uses: hacs/action@d556e736723344f83838d08488c983a15381059a # 22.5.0
+        with:
+          category: integration
+          comment: "false"
+
+  hassfest:
+    name: hassfest
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: hassfest validation
+        uses: home-assistant/actions/hassfest@07f46fd2e19967768b5fd3000f91f857452b767c # 2026.11.0
+
+      # hassfest reports a breach of the brand image rules (sizes, aspect
+      # ratios, trimmed edges) of a custom integration as a warning and
+      # passes; the catalog's check fails on it. The same image again, run
+      # the way the action runs it, failing on a [BRAND_IMAGES] line.
+      - name: No brand image warnings
+        shell: bash
+        env:
+          WORKSPACE: ${{ github.workspace }}
+        run: |
+          log="$(mktemp)"
+          docker run --rm -v "${WORKSPACE}://github/workspace" ghcr.io/home-assistant/hassfest 2>&1 | tee "${log}"
+          if grep -F '[BRAND_IMAGES]' "${log}"; then
+            echo "::error::hassfest warns about the brand images (lines above); the catalog check fails on that"
+            exit 1
+          fi

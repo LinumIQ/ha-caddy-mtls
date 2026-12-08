@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest an idea or improvement for Caddy mTLS Proxy
+labels: ["enhancement"]
+body:
+  - type: dropdown
+    id: part
+    attributes:
+      label: Target
+      options:
+        - The app
+        - The integration
+        - Both / not sure
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem to solve
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+    validations:
+      required: true

@@ -1,0 +1,35 @@
+{
+  "entity": {
+    "sensor": {
+      "ca_certificate_expiry": {
+        "default": "mdi:shield-key"
+      },
+      "client_certificates": {
+        "default": "mdi:account-key"
+      },
+      "next_client_certificate_expiry": {
+        "default": "mdi:lock-clock"
+      },
+      "public_certificate": {
+        "default": "mdi:certificate",
+        "state": {
+          "missing": "mdi:alert-octagon",
+          "pending": "mdi:timer-sand",
+          "renewal_failing": "mdi:shield-alert"
+        }
+      },
+      "public_certificate_expiry": {
+        "default": "mdi:calendar-clock"
+      },
+      "upstream": {
+        "default": "mdi:home-import-outline",
+        "state": {
+          "broken": "mdi:alert-octagon",
+          "reload_failed": "mdi:alert-octagon",
+          "too_slow": "mdi:timer-sand",
+          "unreachable": "mdi:close-network-outline"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,41 @@
+# Tool configuration for the integration in custom_components/ and its tests.
+# The app has its own tests and requirements in caddy-mtls/.
+
+[tool.ruff]
+target-version = "py314"
+
+[tool.ruff.lint]
+select = [
+  "ASYNC", "B", "BLE", "C4", "D", "E", "F", "FLY", "G", "I", "LOG", "N", "PERF",
+  "PGH", "PIE", "PL", "PT", "PTH", "RET", "RSE", "RUF", "S", "SIM", "T20", "TID",
+  "TRY", "UP", "W",
+]
+ignore = [
+  "D202",    # a blank line after a function docstring is ruff format's choice
+  "D203",    # conflicts with D211
+  "D213",    # conflicts with D212
+  "E501",    # line length is ruff format's job; the GENERATED header of a copy is longer
+  "PLR0911", # complexity limits as in Home Assistant Core
+  "PLR0912",
+  "PLR0913",
+  "PLR0915",
+  "TRY003",  # an exception may carry a message
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["PLR0917", "PLR2004", "S101", "S105", "S106"]
+
+[tool.ruff.lint.isort]
+combine-as-imports = true
+force-sort-within-sections = true
+known-first-party = ["custom_components", "homeassistant", "pytest_homeassistant"]
+split-on-trailing-comma = false
+
+# As pytest-homeassistant's README asks
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+# Let Home Assistant install its httpx alias before respx is imported
+addopts = "-p no:respx"
+pythonpath = ["."]
+testpaths = ["tests"]

@@ -1,0 +1,51 @@
+---
+# Keeps the SHA-pinned GitHub Actions, the hash-pinned Python dependencies
+# and the Dockerfile's literal base images current. Each Actions pin carries
+# a version comment that Dependabot updates together with the SHA.
+version: 2
+updates:
+  # The LinumIQ/ha-shared pins are not Dependabot's: they are one commit, in
+  # shared.lock and in every `uses:` line, moved together by
+  # `scripts/sync-shared.sh --update` (which also syncs the copies).
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    ignore:
+      - dependency-name: "LinumIQ/ha-shared*"
+    commit-message:
+      prefix: "ci"
+
+  # caddy-mtls/requirements.in (direct pins) -> requirements.txt (pip-compile
+  # --generate-hashes; Dependabot re-runs pip-compile with the options in the
+  # file's header, so the hashes stay complete). The image runs CPython 3.14
+  # (base 21.0.11 = Alpine 3.24): a Dependabot lock made with another Python
+  # must be re-checked with the command in the requirements.in header before
+  # merging.
+  - package-ecosystem: "pip"
+    directory: "/caddy-mtls"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "deps"
+
+  # The integration's test dependencies: tests/requirements.in ->
+  # tests/requirements.txt (with hashes). Re-check a Dependabot lock with the
+  # command in the tests/requirements.in header.
+  - package-ecosystem: "pip"
+    directory: "/tests"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "deps"
+
+  # FROM lines with a literal image (the golang builder stage). The Home
+  # Assistant base image comes in through ARG BUILD_FROM, which Dependabot
+  # does not resolve: bump it by hand in the Dockerfile's ARG default and in
+  # the requirements.in header, and re-lock requirements.txt with it.
+  - package-ecosystem: "docker"
+    directory: "/caddy-mtls"
+    schedule:
+      interval: "weekly"
+    commit-message:
+      prefix: "deps"

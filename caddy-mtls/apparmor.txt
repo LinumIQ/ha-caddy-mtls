@@ -1,0 +1,82 @@
+#include <tunables/global>
+
+profile caddy_mtls flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+  #include <abstractions/nameservice>
+  #include <abstractions/openssl>
+  #include <abstractions/ssl_certs>
+
+  # Capabilities
+  file,
+  umount,
+  signal,
+  network,
+
+  capability chown,
+  capability dac_override,
+  capability dac_read_search,
+  capability fowner,
+  capability fsetid,
+  capability kill,
+  capability net_bind_service,
+  capability net_raw,
+  capability setgid,
+  capability setuid,
+  capability sys_admin,
+  capability sys_ptrace,
+
+  # S6-Overlay
+  /init ix,
+  /bin/** ix,
+  /usr/bin/** ix,
+  /usr/sbin/** ix,
+  /run/{s6,s6-rc*,service}/** ix,
+  /package/** ix,
+  /command/** ix,
+  /etc/s6-overlay/** rix,
+  /etc/services.d/** rwix,
+  /etc/cont-init.d/** rwix,
+  /etc/cont-finish.d/** rwix,
+  /run/{,**} rwk,
+  /dev/tty rw,
+
+  # Bashio
+  /usr/lib/bashio/** ix,
+  /tmp/** rwk,
+
+  # Caddy & cert-mgr app assets
+  /usr/bin/caddy mrix,
+  /usr/lib/cert-mgr/** r,
+  /usr/lib/python3*/** mr,
+  /etc/caddy/** r,
+  # Written at run time: the forwarding snippet (upstream.py), the header
+  # key (0600) and the list of active client certificates (headerauth.py,
+  # caddyctl.py; since 2.3.0), each through a temporary file + rename.
+  /etc/caddy/forwarded-headers.caddy rw,
+  /etc/caddy/.forwarded-headers.caddy.* rw,
+  /etc/caddy/header-auth.key rw,
+  /etc/caddy/.header-auth.key.* rw,
+  /etc/caddy/client-fingerprints.caddy rw,
+  /etc/caddy/.client-fingerprints.caddy.* rw,
+  /etc/caddy/Caddyfile rw,
+  # Custom Caddyfile snippets (2.3.0): the app's own rendering (the
+  # integrity check's reference, and the fallback a reload switches to by
+  # renaming it to the Caddyfile), the checked copies (customconf.py) that
+  # Caddy imports. The reload lock is in /run/caddy-mtls/ (above).
+  /etc/caddy/Caddyfile.own rw,
+  /etc/caddy/custom/ rw,
+  /etc/caddy/custom/* rw,
+
+  # Persistent app data and config
+  /data/** rwk,
+  /ssl/** rwk,
+  /share/** rwk,
+  /config/** rwk,
+  # (includes /config/caddy/: the user's custom snippets are read - lstat
+  # first, regular files only - and README.txt is written there; and
+  # /data/integration_token (0600, temporary file + rename; since 3.0.0).
+  # The discovery announcement to the Supervisor is covered by "network".)
+
+  # Deny dangerous operations
+  deny /sys/kernel/security/** wl,
+}

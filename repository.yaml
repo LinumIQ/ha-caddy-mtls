@@ -1,0 +1,4 @@
+---
+name: "Caddy mTLS Proxy"
+url: "https://github.com/LinumIQ/ha-caddy-mtls"
+maintainer: "LinumIQ <opensource@linumiq.com>"

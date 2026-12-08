@@ -1,0 +1,126 @@
+# Caddy mTLS Proxy
+
+Reach your Home Assistant from the internet over HTTPS, and only from the devices you allow.
+
+The **Caddy mTLS Proxy** app puts [Caddy](https://caddyserver.com/) in front of Home
+Assistant. It gets a Let's Encrypt certificate for your domain and renews it, and by default
+it requires a **client certificate** (mutual TLS, mTLS) from every visitor: a device without
+one of your certificates does not even reach Home Assistant's login page. The app creates a certificate
+authority and one client certificate per person or device; you download them from the app's
+panel in the Home Assistant sidebar, revoke a single one when a phone is lost, and get a
+notification before certificates expire.
+
+This repository holds two parts:
+
+- **the app**, which does the work: the proxy, the certificates and the panel;
+- **the integration** (optional), which installs, configures and starts the app for you and
+  shows the certificates' state as entities that you can use on dashboards and in
+  automations.
+
+The app works without the integration.
+
+Requirements: Home Assistant OS or a Supervised installation (apps run under the
+Supervisor), on a 64-bit ARM (aarch64) or x86-64 (amd64) machine; a domain that points to
+your public IP address; port forwarding on your router from the public ports 443 and 80
+(80 is not needed with a DNS challenge) to the app's host ports, 8443 and 8080 by default.
+The app's documentation explains all of this step by step.
+
+## Install with the Marketplace (recommended)
+
+Needs Home Assistant 2026.11 or newer.
+
+<!-- ha-marketplace:exclude-start -->
+[![Open this repository in the Marketplace of your Home Assistant.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=LinumIQ&repository=ha-caddy-mtls&category=integration)
+<!-- ha-marketplace:exclude-end -->
+
+1. Install the integration **Caddy mTLS Proxy** from the Marketplace, and restart Home
+   Assistant when asked.
+2. Go to **Settings > Devices & services > Add integration** and choose
+   **Caddy mTLS Proxy**.
+3. Confirm. The integration adds the app repository `https://github.com/LinumIQ/ha-caddy-mtls`
+   to your Home Assistant and installs the app (the download takes a few minutes). It then
+   asks for your domain and an e-mail address for Let's Encrypt, and starts the app.
+
+Then download the client certificates (see [Getting started](#getting-started)).
+
+Until this repository is listed in the Marketplace's catalog, the Marketplace asks you to
+add it as a custom repository first, which needs a GitHub account connected to the
+Marketplace.
+
+## Install only the app
+
+If you do not want the integration, install the app directly. This button (Home Assistant
+2026.2 or newer) asks you to add the repository and then opens the app's page, where you
+click **Install**:
+
+[![Open the Caddy mTLS Proxy app in your Home Assistant.](https://my.home-assistant.io/badges/supervisor_app.svg)](https://my.home-assistant.io/redirect/supervisor_app/?app=fdbe5e59_caddy_mtls&repository_url=https%3A%2F%2Fgithub.com%2FLinumIQ%2Fha-caddy-mtls)
+
+Or by hand:
+
+1. Go to **Settings > Apps > App store**, open the menu (⋮) and choose **Repositories**.
+2. Add exactly this address (no trailing `/`, no `.git`):
+
+   ```
+   https://github.com/LinumIQ/ha-caddy-mtls
+   ```
+
+3. Install **Caddy mTLS Proxy** from the store, set `domain` and `email` on its
+   **Configuration** tab (for example `home.example.com` and your address) and start it.
+
+## Getting started
+
+1. Forward the ports on your router (see Requirements above) and make your domain point to
+   your public IP address.
+2. Open the app's panel (**Caddy mTLS Proxy** in the sidebar). It shows whether the public
+   certificate was issued, and if not, the last error and what to check.
+3. Create a client for each person or device and download its certificate bundle; install it
+   on the device (the documentation has guides for iOS, Android, Windows, macOS and Linux).
+4. On a device with a certificate, open your domain, for example `https://home.example.com`
+   (at home `https://home.example.com:8443`, unless your router passes the public address
+   back into your network).
+
+## What the integration shows
+
+One device, **Caddy mTLS Proxy**, with these entities:
+
+| Entity | What it tells you |
+|---|---|
+| Running | whether the app is running |
+| Problem | on when something needs your attention; its `messages` attribute says what |
+| Public certificate | the state of the Let's Encrypt certificate |
+| Public certificate expiry | when it expires |
+| CA certificate expiry | when the app's certificate authority expires (diagnostic) |
+| Client certificates | the number of active client certificates |
+| Next client certificate expiry | when the next client certificate expires |
+| Connection to Home Assistant | whether the app reaches Home Assistant, and whether Home Assistant gets the visitors' own addresses |
+
+The integration checks the app every 30 seconds. A stopped app is a normal state: *Running*
+is off and the other entities are unavailable until the app runs again. Removing the
+integration leaves the app installed and running. The integration's diagnostics download
+(on its page under **Settings > Devices & services**) never contains the app's token.
+
+## Moving from the old repository
+
+Up to version 2.3.0 this app came from the repository `https://github.com/LinumIQ/ha-apps`.
+Since 3.0.0 it is published from this repository only. For Home Assistant these are two
+different apps: the old one is not updated into the new one, and nothing moves over by
+itself. The new app creates a new certificate authority, so every device needs its new
+client certificate. How to move, and what you set up again, is in the app's documentation:
+[Moving from the old repository](https://github.com/LinumIQ/ha-caddy-mtls/blob/main/caddy-mtls/DOCS.md#moving-from-the-old-repository).
+
+## Documentation and help
+
+- [The app's documentation](https://github.com/LinumIQ/ha-caddy-mtls/blob/main/caddy-mtls/DOCS.md):
+  ports, options, DNS challenge providers, installing client certificates, revocation,
+  header authentication, troubleshooting. Home Assistant also shows it on the app's
+  **Documentation** tab.
+- [Changelog](https://github.com/LinumIQ/ha-caddy-mtls/blob/main/caddy-mtls/CHANGELOG.md)
+- [Issues](https://github.com/LinumIQ/ha-caddy-mtls/issues): report a problem or suggest an
+  improvement. Please do not post keys, certificates, DNS API tokens or your domain.
+
+## Licence
+
+Apache License 2.0, see [LICENSE](https://github.com/LinumIQ/ha-caddy-mtls/blob/main/LICENSE);
+third-party parts are listed in [NOTICE](https://github.com/LinumIQ/ha-caddy-mtls/blob/main/NOTICE).
+The LinumIQ name and logo and the product icons and logos are trademarks of LinumIQ and are
+not covered by the licence.

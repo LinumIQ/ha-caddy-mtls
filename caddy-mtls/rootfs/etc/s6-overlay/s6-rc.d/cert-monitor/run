@@ -1,0 +1,45 @@
+#!/command/with-contenv bashio
+# ==============================================================================
+# Home Assistant app: Caddy mTLS Proxy
+# Long-running cert expiry monitor: publishes per-cert sensor entities and
+# raises persistent notifications as warning thresholds are crossed - and
+# while the public (Let's Encrypt) certificate is missing (monitor.py).
+# ==============================================================================
+
+# bashio's trace output prints the arguments of its functions - among them
+# the app's whole options with every secret (header_auth_key,
+# dns_api_token, client_cert_password): never more than debug here (2.3.0).
+# shellcheck disable=SC2154,SC2034
+if (( __BASHIO_LOG_LEVEL > __BASHIO_LOG_LEVEL_DEBUG )); then
+    __BASHIO_LOG_LEVEL="${__BASHIO_LOG_LEVEL_DEBUG}"
+fi
+
+bashio::log.info "Starting cert-monitor service..."
+
+LOG_LEVEL="$(bashio::config 'log_level' 'info')"
+case "${LOG_LEVEL}" in
+    trace|debug) export CERT_MGR_LOG_LEVEL="DEBUG" ;;
+    info|notice) export CERT_MGR_LOG_LEVEL="INFO" ;;
+    warning)     export CERT_MGR_LOG_LEVEL="WARNING" ;;
+    error|fatal) export CERT_MGR_LOG_LEVEL="ERROR" ;;
+    *)           export CERT_MGR_LOG_LEVEL="INFO" ;;
+esac
+
+# Convert hours -> seconds.
+HOURS="$(bashio::config 'cert_check_interval_hours' '6')"
+export CERT_CHECK_INTERVAL_SECONDS="$(( HOURS * 3600 ))"
+
+# Comma-separated list of warning thresholds in days.
+THRESHOLDS="$(bashio::jq '/data/options.json' '.cert_expiry_warn_days // [30,14,7,1] | join(",")')"
+export CERT_EXPIRY_WARN_DAYS="${THRESHOLDS}"
+
+export STATE_FILE="/data/state.json"
+# Test-only override (Supervisor never sets it): tests/smoke.sh points the
+# monitor at a fake Supervisor.
+export SUPERVISOR_URL="${SUPERVISOR_URL:-http://supervisor}"
+
+# monitor.py uses the standard library only; it runs with the panel's
+# virtualenv interpreter anyway, so the app has exactly one Python.
+readonly APP_DIR="/usr/lib/cert-mgr"
+cd "${APP_DIR}" || exit 1
+exec "${APP_DIR}/.venv/bin/python3" monitor.py

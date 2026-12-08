@@ -1,0 +1,101 @@
+{
+  "config": {
+    "flow_title": "{name}",
+    "step": {
+      "app_options": {
+        "title": "Settings for the first start",
+        "description": "The {app_name} app needs these two settings before its first start. Its other settings keep their values; you can change all of them later in the app's Configuration tab.",
+        "data": {
+          "domain": "Domain",
+          "email": "E-mail address"
+        },
+        "data_description": {
+          "domain": "The public host name under which this Home Assistant is reached, for example home.example.com, without a scheme, port or path. The app gets its certificate for this name.",
+          "email": "The address the app registers with the certificate authority, which may write to it about the certificate."
+        }
+      },
+      "confirm_install": {
+        "title": "Install the {app_name} app",
+        "description": "This adds the app repository {repository_url} to this Home Assistant and installs the app {app_name} from it. Downloading the app takes a few minutes.\n\nThe app works on its own as well; this integration installs and starts it and shows its status. [Documentation of the app]({docs_url})"
+      },
+      "hassio_confirm": {
+        "title": "Add the {app_name} app",
+        "description": "The {app_name} app runs on this Home Assistant. Add it to see whether the app runs, the state of its certificates and of its connection to Home Assistant."
+      },
+      "use_app": {
+        "title": "Use the installed {found_app_name} app",
+        "description": "The app {found_app_name} ({found_app_id}) is installed on this Home Assistant: the {app_name} app from another repository address than {repository_url}, or from a local folder. This integration uses it instead of installing the app a second time. It starts the app if it does not run and waits until the app announces itself."
+      }
+    },
+    "error": {
+      "invalid_email": "Enter a valid e-mail address.",
+      "invalid_hostname": "Enter a host name such as home.example.com, without a scheme, port or path."
+    },
+    "progress": {
+      "install_app": "Adding the app repository {repository_url} and installing the {app_name} app. Downloading the app takes a few minutes.",
+      "start_app": "Starting the {app_name} app. On a slow device this can take two minutes.",
+      "wait_for_app": "Waiting for the {app_name} app to announce itself (up to a minute)."
+    },
+    "abort": {
+      "add_repository_failed": "The app repository {repository_url} could not be added. The Supervisor answered: {error}",
+      "already_configured": "This integration is already set up.",
+      "app_info_failed": "The Supervisor could not tell whether the app is installed: {error}",
+      "app_not_found": "The app store does not list the {app_name} app, even after adding the repository {repository_url} and reloading the store. Try again later.",
+      "app_stopped": "The {app_name} app stopped while it was starting. Its log (Settings > Apps > {app_name} > Log) tells why.",
+      "discovery_invalid": "The {app_name} app announced itself with values this integration cannot use ({error}). Update the app and this integration to their newest versions.",
+      "discovery_timeout": "The {app_name} app runs, but it did not announce itself within a minute. Check its log (Settings > Apps > {app_name} > Log) and try again.",
+      "install_failed": "The {app_name} app could not be installed. The Supervisor answered: {error}",
+      "not_hassio": "This integration installs and runs an app, and apps need Home Assistant OS or a Supervised installation. This installation has no Supervisor.",
+      "not_own_app": "The announcement does not come from the app this integration manages.",
+      "old_app_installed": "The app {old_app_name} ({old_app_id}) is installed. It is the version from the old LinumIQ app repository, which this integration cannot manage. Move to the {app_name} app from the new repository first, as [Moving from the old repository]({moving_url}) describes, then add this integration again.",
+      "set_options_failed": "The app's settings could not be saved. The Supervisor answered: {error}",
+      "start_failed": "The {app_name} app did not start ({error}). Its log (Settings > Apps > {app_name} > Log) tells why.",
+      "still_starting": "The {app_name} app is still starting: its health check has not passed yet. Its log (Settings > Apps > {app_name} > Log) tells why. Once the app runs, Home Assistant finds it and offers this integration under Settings > Devices & services; you can also add the integration again then."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "ca_certificate_expiry": {
+        "name": "CA certificate expiry"
+      },
+      "client_certificates": {
+        "name": "Client certificates"
+      },
+      "next_client_certificate_expiry": {
+        "name": "Next client certificate expiry"
+      },
+      "public_certificate": {
+        "name": "Public certificate",
+        "state": {
+          "missing": "Missing",
+          "ok": "Valid",
+          "pending": "Requesting",
+          "renewal_failing": "Renewal failing"
+        }
+      },
+      "public_certificate_expiry": {
+        "name": "Public certificate expiry"
+      },
+      "upstream": {
+        "name": "Connection to Home Assistant",
+        "state": {
+          "accepted": "Connected",
+          "broken": "Refused (400)",
+          "never": "Addresses not passed on",
+          "reload_failed": "Change not applied",
+          "strip": "Connected, addresses hidden",
+          "too_slow": "Too slow to decide",
+          "unreachable": "Unreachable"
+        }
+      }
+    }
+  },
+  "exceptions": {
+    "not_hassio": {
+      "message": "The app needs Home Assistant OS or a Supervised installation; this installation has no Supervisor."
+    },
+    "supervisor_failed": {
+      "message": "The Supervisor did not report the state of the app: {error}"
+    }
+  }
+}

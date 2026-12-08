@@ -1,0 +1,66 @@
+---
+name: Publish app
+
+# Publishes the app version in caddy-mtls/config.yaml when it is not in
+# the registry yet (ghcr.io/linumiq/app-caddy-mtls and the per-arch
+# images {amd64,aarch64}-app-caddy-mtls, tags <version> and latest,
+# signed with cosign). Nothing else publishes; no tag or release is needed.
+# A version that is in the registry is never pushed again, and a run whose
+# version main no longer names publishes nothing (checked again right before
+# the push, also in a re-run).
+#
+# Starts after the whole CI succeeded for a push to main (a red CI on main
+# holds the publication back while it stays red), or by hand from main
+# (Actions > Publish app > Run workflow; it does not wait for CI), e.g. to
+# retry after a registry failure. `complete` (by hand only) pushes what of
+# the version is not in the registry without the builder's own check: it
+# finishes a version the registry holds partly, and is the way through a
+# first publication that the builder's check stops - see AGENTS.md
+# "Releasing".
+
+on:
+  workflow_run:
+    workflows:
+      - CI
+    types:
+      - completed
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      complete:
+        description: >-
+          Push what of the version is not in the registry, from this commit,
+          without the builder's own check: completes a version the registry
+          holds partly, or gets a first publication through.
+        type: boolean
+        default: false
+
+permissions: {}
+
+# One publication at a time. Of several runs waiting for it only the newest
+# stays (GitHub cancels a waiting run when another one is queued); the
+# checks in app-publish.yml make that harmless, but a dispatch with
+# `complete: true` that was cancelled that way must be run again.
+concurrency:
+  group: publish-app
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Publish
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: LinumIQ/ha-shared/.github/workflows/app-publish.yml@7adc65046a17161f5a3873c958a6327872f97e85 # shared.lock
+    with:
+      app: caddy-mtls
+      ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      complete: ${{ github.event_name == 'workflow_dispatch' && inputs.complete || false }}

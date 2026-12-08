@@ -1,0 +1,145 @@
+"""Tests of checks in the shared core that every product ships.
+
+Each product's suite runs them, so a change of the core is caught in both,
+whichever of the two uses a check today.
+"""
+
+import importlib
+
+import pytest
+
+from .const import COMPONENT
+
+const = importlib.import_module(f"{COMPONENT}.companion.const")
+flow = importlib.import_module(f"{COMPONENT}.companion.flow")
+payload = importlib.import_module(f"{COMPONENT}.companion.payload")
+product = importlib.import_module(f"{COMPONENT}.companion.product")
+OptionKind = product.OptionKind
+
+
+def _product(app_slug: str, old_slug: str) -> object:
+    """Return a product definition with the given new and old slug."""
+    return product.Product(
+        domain=app_slug,
+        name="Example",
+        repository_url="https://github.com/example/new-repository",
+        app_slug=app_slug,
+        app_folder="app",
+        first_api_version="3.0.0",
+        old_app_id=f"2644ca2c_{old_slug}",
+        old_app_name="Old example",
+    )
+
+
+# The two kinds of product: a new slug (the tunnel), the same slug (Caddy)
+RENAMED = _product("new_app", "old_app")
+SAME = _product("same_app", "same_app")
+
+
+@pytest.mark.parametrize(
+    ("definition", "app_id", "version", "old", "copy"),
+    [
+        # Renamed: the old slug alone tells, under any repository ID
+        (RENAMED, "2644ca2c_old_app", "2.3.0", True, False),
+        (RENAMED, "f5008208_old_app", "9.0.0", True, False),
+        (RENAMED, "local_old_app", "dev", True, False),
+        (RENAMED, "abcd1234_my_old_app", "2.3.0", False, False),
+        (RENAMED, "old_app", "2.3.0", False, False),
+        (RENAMED, "0936e78a_new_app", "3.0.0", False, True),
+        (RENAMED, "0936e78a_new_app", "2.3.0", False, False),
+        # Same slug: the version tells; a development build is neither
+        (SAME, "2644ca2c_same_app", "2.3.0", True, False),
+        (SAME, "f5008208_same_app", "2.3", True, False),
+        (SAME, "f5008208_same_app", "3.0", False, True),
+        (SAME, "local_same_app", "3.1.4", False, True),
+        (SAME, "local_same_app", "dev", False, False),
+        (SAME, "local_same_app", "3.0.0-dev1", False, False),
+        (SAME, "local_same_app", None, False, False),
+        (SAME, "ABCDEF12_same_app", "2.3.0", False, False),
+        (SAME, "same_app", "3.0.0", False, False),
+    ],
+)
+def test_which_app_is_what(
+    definition: object, app_id: str, version: str | None, old: bool, copy: bool
+) -> None:
+    """The rules for installed apps (DESIGN, section 12, second pass)."""
+    assert definition.is_old_app(app_id, version) is old
+    assert definition.is_copy(app_id, version) is copy
+
+
+@pytest.mark.parametrize("definition", [RENAMED, SAME])
+def test_own_id_is_not_a_copy(definition: object) -> None:
+    """The product's own ID is its app, never a copy of it."""
+    assert definition.is_own_app(definition.app_id)
+    assert not definition.is_copy(definition.app_id, "3.0.0")
+
+
+def test_limits_of_the_contract() -> None:
+    """The limits DESIGN 7.2 gives for the status payload."""
+    assert (const.MAX_STATE_LENGTH, const.MAX_MESSAGES, const.MAX_MESSAGE_LENGTH) == (
+        255,
+        5,
+        200,
+    )
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("x" * 255, "x" * 255),
+        ("x" * 256, None),
+        ("", None),
+        (5, None),
+        (None, None),
+    ],
+)
+def test_text_fits_an_entity_state(value: object, expected: str | None) -> None:
+    """A text is used up to 255 characters, a longer one is unknown."""
+    assert payload.as_text(value) == expected
+
+
+def test_messages_within_the_limits() -> None:
+    """Five texts at most, each cut to 200 characters; others do not count."""
+    texts = [f"{index} " + "m" * 300 for index in range(7)]
+
+    result = payload.messages({"messages": ["", 5, None, *texts]})
+
+    assert result == [text[:200] for text in texts[:5]]
+    assert payload.messages({"messages": "not a list"}) == []
+    assert payload.messages({}) == []
+
+
+@pytest.mark.parametrize(
+    ("value", "valid"),
+    [
+        ("2027-03-01T12:00:00+00:00", True),
+        ("2027-03-01T12:00:00Z", True),
+        # Without an offset the time is not known
+        ("2027-03-01T12:00:00", False),
+        ("not a time", False),
+        (1767225600, False),
+    ],
+)
+def test_timestamp_needs_an_offset(value: object, valid: bool) -> None:
+    """Only an ISO 8601 time with a UTC offset is a timestamp."""
+    assert (payload.as_timestamp(value) is not None) is valid
+
+
+@pytest.mark.parametrize(
+    ("kind", "value", "expected"),
+    [
+        (OptionKind.HOSTNAME, " home.example.com ", "home.example.com"),
+        (OptionKind.HOSTNAME, "*.example.com", "*.example.com"),
+        (OptionKind.HOSTNAME, "https://home.example.com", None),
+        (OptionKind.HOSTNAME, "home.example.com:8443", None),
+        (OptionKind.HOSTNAME, "home.example.com/path", None),
+        (OptionKind.HOSTNAME, "", None),
+        (OptionKind.EMAIL, "admin@example.com", "admin@example.com"),
+        (OptionKind.EMAIL, "admin@example", None),
+        (OptionKind.EMAIL, "admin example.com", None),
+        (OptionKind.EMAIL, None, None),
+    ],
+)
+def test_start_option_check(kind: object, value: object, expected: str | None) -> None:
+    """The values the options form accepts before the app's first start."""
+    assert flow._check_option(kind, value) == expected
