@@ -37,7 +37,7 @@ jobs:
     if: github.ref_type != 'tag'
     permissions:
       contents: read
-    uses: LinumIQ/ha-shared/.github/workflows/app-ci.yml@7adc65046a17161f5a3873c958a6327872f97e85 # shared.lock
+    uses: LinumIQ/ha-shared/.github/workflows/app-ci.yml@5bf2e1c11a3d7b9683b4ffcec4bfdd1dc22e9d0f # shared.lock
     with:
       app: caddy-mtls
       # The panel tests are skipped without the panel's dependencies; here
@@ -55,6 +55,6 @@ jobs:
     name: Integration
     permissions:
       contents: read
-    uses: LinumIQ/ha-shared/.github/workflows/integration-ci.yml@7adc65046a17161f5a3873c958a6327872f97e85 # shared.lock
+    uses: LinumIQ/ha-shared/.github/workflows/integration-ci.yml@5bf2e1c11a3d7b9683b4ffcec4bfdd1dc22e9d0f # shared.lock
     with:
       domain: caddy_mtls

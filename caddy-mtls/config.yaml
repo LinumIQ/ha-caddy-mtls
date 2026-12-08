@@ -3,7 +3,7 @@
 # https://contributors.home-assistant.io/apps/reference/configuration/
 
 name: "Caddy mTLS Proxy"
-version: "3.0.0"
+version: "3.0.1"
 slug: "caddy_mtls"
 description: >-
   Caddy reverse proxy with mutual TLS (mTLS) client certificate authentication

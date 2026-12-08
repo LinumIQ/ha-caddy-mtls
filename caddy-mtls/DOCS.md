@@ -242,9 +242,15 @@ What that means:
   **Watchdog** and automatic updates.
 - **What Home Assistant loses with the old app ID.** The entities that
   Home Assistant's Supervisor integration keeps for each app (its update
-  entity, whether it is running, ...) go away with the old app; the new
-  app's entities get new entity IDs (possibly with `_2` at the end: both
-  apps have the same name and are installed side by side for a while).
+  entity and, disabled unless you enabled them, whether it is running, its
+  version, CPU and memory use and its start/stop switch) are removed by
+  Home Assistant itself, up to 15 minutes after the old app is uninstalled.
+  The new app's entities have other entity IDs, with `_2` at the end (for
+  example `update.caddy_mtls_proxy_update_2`): both apps have the same name
+  and are installed side by side for a while, and the IDs stay as they are
+  when the old app is gone. The integration has an entity of that name as
+  well (whether the app is running), whose entity ID can therefore end in
+  `_2` or `_3`; an entity ID can be changed in the entity's settings.
   Automations, scripts and dashboard cards that name the old app ID
   `2644ca2c_caddy_mtls` (for example an action that restarts the app) or
   the old entities, and links to the old app's page or web interface (their
@@ -255,8 +261,8 @@ Steps:
 
 1. In the old app, note its options: **Configuration**, menu (three dots)
    **Edit in YAML**, copy the text somewhere safe - it holds your passwords
-   and keys. *(Unverified: that the YAML view shows the values of password
-   options.)* Note the host ports under **Network** as well.
+   and keys (the YAML view shows the values of password options as plain
+   text). Note the host ports under **Network** as well.
 2. Make a backup of the old app (**Settings > System > Backups**), so that you
    can go back to it.
 3. Install the new app **directly as an app, not through the integration**
@@ -291,11 +297,14 @@ Steps:
    (**Client certificates**) and install them, with the new CA certificate,
    on every device; remove the old ones there.
 8. When everything works: uninstall the old app (this deletes its private
-   storage, including the old CA - your backup keeps a copy). Then remove the
-   old repository under **Settings > Apps > App store**, menu
-   **Repositories** - Home Assistant allows that only while no app from it
-   is installed (the LinumIQ Tunnel app moved to a repository of its own as
-   well).
+   storage, including the old CA - your backup keeps a copy). Its folder
+   `app_configs/2644ca2c_caddy_mtls/` (copies of the old CA certificate and
+   of the old client bundles, your old snippets) stays unless you switch on
+   **Also delete the app's configuration folder** in the uninstall dialog;
+   delete it when you no longer need it. Then remove the old repository
+   under **Settings > Apps > App store**, menu **Repositories** - Home
+   Assistant allows that only while no app from it is installed (the
+   LinumIQ Tunnel app moved to a repository of its own as well).
 9. Last, the integration (if you want it). If you were sent here by it, it
    is installed already; otherwise install **Caddy mTLS Proxy** from the
    Marketplace (see [Installation](#installation)) and restart Home
@@ -305,8 +314,8 @@ Steps:
    connects to it - it installs nothing, asks for no options and does not
    restart the app.
 
-*(The whole procedure has not been verified on a Home Assistant
-installation yet.)*
+*(Carried out on Home Assistant OS 18.4 with Home Assistant 2026.12.1;
+menus and buttons are named as in that version.)*
 
 ## Home Assistant Core Configuration
 

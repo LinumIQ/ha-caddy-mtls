@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.1] - 2026-12-08
+
+The app itself is unchanged.
+
+### Changed
+
+- **Documentation.** The steps of "Moving from the old repository" in
+  DOCS.md were carried out on a Home Assistant installation, and the text
+  now says what was seen there: the YAML view of the options shows
+  passwords as plain text; the old app's folder under `app_configs/` stays
+  after the uninstall unless you ask for its deletion; Home Assistant
+  removes the old app's entities by itself, and the new app's entity IDs
+  end in `_2`.
+- **A signed multi-arch image.** `ghcr.io/linumiq/app-caddy-mtls:3.0.0`, the
+  image Home Assistant installs, has no cosign signature: the registry
+  refused it when the package was published for the first time (the
+  per-architecture images of 3.0.0 are signed). This version is published so
+  that the multi-arch image carries its signature as well.
+
 ## [3.0.0] - 2026-12-08
 
 Versions up to 2.3.0 were published as an "add-on" from the repository
