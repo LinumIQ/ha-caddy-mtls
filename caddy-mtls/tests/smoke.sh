@@ -1231,6 +1231,12 @@ start_fake_upstream() { # start_fake_upstream <name> [trust]
 }
 fake_trust() { if [[ "$1" == on ]]; then fexec touch /tmp/up/trust; else fexec rm -f /tmp/up/trust; fi; }
 fake_restart() { fexec sh -c 'kill "$(cat /tmp/up/pid)"'; }
+# fake_back: the restarted fake listens again. Call it before a request that
+# must reach the upstream after fake_restart: the monitor can make its switch
+# on a test request that the fake answered between fake_trust and the kill,
+# and a request through the proxy right after that switch would meet the gap
+# (the loop above starts the fake again only after 0.5 s).
+fake_back() { wait_for 15 fake_up_ok || true; }
 # refusals: how many requests the fake refused (= Home Assistant log lines).
 refusals() { fexec sh -c 'cat /tmp/up/refused.log 2>/dev/null | wc -l' | tr -d ' '; }
 refusals_are() { [[ "$(refusals)" == "$1" ]]; }
@@ -1329,6 +1335,7 @@ if wait_for "${BOOT_TIMEOUT}" booted; then
         wait_for 10 new_logs_contain "${lines}" "stopped previous server" &&
         new_logs_contain "${lines}" "Forwarding headers: mode strip -> pass"'
     check "fwd-auto: card accepted" wait_for 10 upstream_card_is accepted
+    fake_back
     echo_pass="$(proxied /pass-check)"
     check "fwd-auto: pass: X-Forwarded-For = the real client (127.0.0.1), the spoofed value replaced" \
         test "$(echo_header "${echo_pass}" X-Forwarded-For)" == 127.0.0.1
@@ -1375,6 +1382,7 @@ if wait_for "${BOOT_TIMEOUT}" booted; then
     check "reload-failed: Caddy keeps strip - snippet, upstream.json (mode pass, running strip, not applied)" eval '
         snippet_is strip && adapted "${HEADERS_STRIP}" &&
         test "$(cexec jq -c "[.mode, .running, .applied]" /data/upstream.json)" == "[\"pass\",\"strip\",false]"'
+    fake_back
     check "reload-failed: requests still arrive without forwarding headers (what Caddy runs)" \
         no_forwarding_headers "$(proxied /reload-failed-check)"
     sleep 4
@@ -2121,6 +2129,7 @@ if wait_for "${BOOT_TIMEOUT}" booted; then
         wait_for 20 eval 'snippet_is strip && [[ "$(cexec jq -r "\"\(.mode) \(.applied)\"" /data/upstream.json)" == "strip true" ]]'
     check "auth: ... the list was rewritten before that reload (a new file)" \
         eval '[[ "$(cexec stat -c %i /etc/caddy/client-fingerprints.caddy)" != "${inode_before}" ]]'
+    fake_back
     echo_strip="$(abody /after-switch -H @/tmp/h-ok)"
     check "auth: after the switch: no certificate/no key 403; the key 200 without forwarding headers or the header" eval '
         test "$(areq /s)" == 403 && test "$(jq -r .path <<<"${echo_strip}" 2>/dev/null)" == /after-switch &&
@@ -2128,6 +2137,7 @@ if wait_for "${BOOT_TIMEOUT}" booted; then
     fake_trust on
     fake_restart
     wait_for 20 eval 'snippet_is pass' || true
+    fake_back
     # No active client: the sentinel; the key still works.
     panel_post /api/clients/bob/revoke reason=superseded >/dev/null
     panel_post /api/clients/carol/revoke reason=superseded >/dev/null
@@ -2492,6 +2502,7 @@ if wait_for "${BOOT_TIMEOUT}" booted; then
     fake_restart
     check "custom-ok: forwarding switch pass -> strip with custom files loaded (snippet rewritten, reload succeeded)" \
         wait_for 20 eval 'snippet_is strip && [[ "$(cexec jq -r "\"\(.mode) \(.applied)\"" /data/upstream.json)" == "strip true" ]]'
+    fake_back
     check "custom-ok: after that reload: the gate 403, the key reaches site.caddy and the upstream" eval '
         test "$(creq /custom/hello)" == 403 && [[ "$(abody /custom/hello -H @/tmp/h-ok)" == "hello from site.caddy" ]] &&
         test "$(jq -r .path <<<"$(abody /after -H @/tmp/h-ok)" 2>/dev/null)" == /after'
