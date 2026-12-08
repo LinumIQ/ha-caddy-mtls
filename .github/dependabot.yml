@@ -29,15 +29,13 @@ updates:
     commit-message:
       prefix: "deps"
 
-  # The integration's test dependencies: tests/requirements.in ->
-  # tests/requirements.txt (with hashes). Re-check a Dependabot lock with the
-  # command in the tests/requirements.in header.
-  - package-ecosystem: "pip"
-    directory: "/tests"
-    schedule:
-      interval: "weekly"
-    commit-message:
-      prefix: "deps"
+  # The integration's test dependencies (tests/requirements.in ->
+  # requirements.txt, tests/requirements-min.in -> requirements-min.txt) are
+  # not Dependabot's. The locks are compiled with uv, and Dependabot's own
+  # compile drops their hashes; requirements-min.* pins the oldest supported
+  # Home Assistant on purpose, and Dependabot would raise it. Move them by
+  # hand with the commands in the headers of the two .in files when a new
+  # Home Assistant release is out.
 
   # FROM lines with a literal image (the golang builder stage). The Home
   # Assistant base image comes in through ARG BUILD_FROM, which Dependabot
