@@ -104,18 +104,18 @@ release are needed.
   check (only when the app did not change since); or raise the version. `complete: true` is
   also the way through a first publication that the builder's own check stops (it cannot
   always tell whether a new package exists).
-- **The first publication of a package name** (as it went on 2026-12-08): the per-arch
-  packages were created and public at once (a package that a workflow of a public
-  repository creates takes the repository's visibility). The manifest job failed once: its
-  copy step creates the multi-arch package, the registry took the tags `3.0.0` and `latest`
+- **The first publication of a package name** (as it went on 2026-12-08): the per-arch packages
+  were created and public at once (GitHub's documented default: a package that a workflow
+  creates inherits the visibility of the workflow's repository). The manifest job failed once:
+  its copy step creates the multi-arch package, the registry took the tags `3.0.0` and `latest`
   and refused the signature that followed (`denied: permission_denied: write_package`; in
-  LinumIQ/ha-linumiq-tunnel it refused the tag instead, and **Re-run failed jobs** was
-  enough there). So the multi-arch image of 3.0.0 has no signature, while its per-arch
-  images have one; that is why 3.0.1 followed the same day.
-  Should a new package ever come out private, an organisation owner makes it public
-  (Package settings > Change visibility): the Supervisor pulls anonymously, so every
-  install and update fails until then. After a first publication check an anonymous pull,
-  e.g. while logged out of ghcr.io: `docker pull ghcr.io/linumiq/app-caddy-mtls:<version>`.
+  LinumIQ/ha-linumiq-tunnel it refused the tag instead, and **Re-run failed jobs** was enough
+  there). So the multi-arch image of 3.0.0 has no signature, while its per-arch images have
+  one; that is why 3.0.1 followed the same day. Should a new package ever come out private, an
+  organisation owner makes it public (Package settings > Change visibility): the Supervisor
+  pulls anonymously, so every install and update fails until then. After a first publication
+  check an anonymous pull, e.g. while logged out of ghcr.io:
+  `docker pull ghcr.io/linumiq/app-caddy-mtls:<version>`.
 - **Signatures.** Check a publication with cosign (no login needed), for the multi-arch
   name and both per-arch names:
   `cosign verify --certificate-identity-regexp '^https://github\.com/LinumIQ/ha-shared/\.github/workflows/app-publish\.yml@.+$' --certificate-oidc-issuer https://token.actions.githubusercontent.com ghcr.io/linumiq/app-caddy-mtls:<version>`.

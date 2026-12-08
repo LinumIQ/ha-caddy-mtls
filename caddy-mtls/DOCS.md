@@ -248,9 +248,11 @@ What that means:
   The new app's entities have other entity IDs, with `_2` at the end (for
   example `update.caddy_mtls_proxy_update_2`): both apps have the same name
   and are installed side by side for a while, and the IDs stay as they are
-  when the old app is gone. The integration has an entity of that name as
-  well (whether the app is running), whose entity ID can therefore end in
-  `_2` or `_3`; an entity ID can be changed in the entity's settings.
+  when the old app is gone. The integration's own *Running* entity has the
+  same name as the Supervisor integration's, so its entity ID can get a
+  suffix too: `_3` if you add the integration while the old app's entities
+  still exist, none once Home Assistant has removed them. An entity ID can
+  be changed in the entity's settings.
   Automations, scripts and dashboard cards that name the old app ID
   `2644ca2c_caddy_mtls` (for example an action that restarts the app) or
   the old entities, and links to the old app's page or web interface (their
@@ -314,8 +316,9 @@ Steps:
    connects to it - it installs nothing, asks for no options and does not
    restart the app.
 
-*(Carried out on Home Assistant OS 18.4 with Home Assistant 2026.12.1;
-menus and buttons are named as in that version.)*
+*(Steps 1 to 5 and 7 to 9 were carried out on Home Assistant OS 18.4 with
+Home Assistant 2026.12.1; menus and buttons are named as in that version.
+Step 6 was not part of that run.)*
 
 ## Home Assistant Core Configuration
 

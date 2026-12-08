@@ -99,6 +99,10 @@ is off and the other entities are unavailable until the app runs again. Removing
 integration leaves the app installed and running. The integration's diagnostics download
 (on its page under **Settings > Devices & services**) never contains the app's token.
 
+Home Assistant's own Supervisor integration has an entity named *Running* for every app too
+(disabled unless you enable it), so the entity ID of one of the two gets a suffix such as
+`_2`.
+
 ## Moving from the old repository
 
 Up to version 2.3.0 this app came from the repository `https://github.com/LinumIQ/ha-apps`.
