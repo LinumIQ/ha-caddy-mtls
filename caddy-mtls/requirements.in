@@ -37,7 +37,7 @@
 # responses, static files and the ASGI middleware chain PanelGuard sits in)
 # and the pin enforces the security minimum independently of FastAPI's lower
 # bound.
-fastapi==0.163.2
+fastapi==0.165.2
 starlette==1.10.0
 uvicorn==0.54.0
 jinja2==3.1.6
