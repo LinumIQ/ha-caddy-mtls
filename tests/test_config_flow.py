@@ -1,6 +1,7 @@
 """Tests of the config flow: install, configure and start the app, add the entry."""
 
 import asyncio
+from collections.abc import Callable
 import importlib
 from typing import Any
 
@@ -12,8 +13,11 @@ from aiohasupervisor import (
 import pytest
 
 from homeassistant.config_entries import SOURCE_HASSIO, SOURCE_IGNORE, SOURCE_USER
-from homeassistant.core import HomeAssistant
-from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.data_entry_flow import (
+    EVENT_DATA_ENTRY_FLOW_PROGRESSED,
+    FlowResultType,
+)
 from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 from pytest_homeassistant.common import MockConfigEntry
 
@@ -28,7 +32,7 @@ from .const import (
     PRODUCT,
     TOKEN,
 )
-from .supervisor import TIMEOUT, FakeSupervisor, StoreInfo
+from .supervisor import TIMEOUT, App, FakeSupervisor, StoreInfo
 
 pytestmark = pytest.mark.usefixtures("status")
 
@@ -329,7 +333,340 @@ async def test_closing_the_dialog_cancels_the_background_job(
     await hass.async_block_till_done()
 
     assert hass.config_entries.flow.async_progress() == []
+    # Core's side only: the fake stops at the cancelled call, while the real
+    # Supervisor finishes a request it has received (it does not cancel a
+    # handler whose client went away); test_dialog_closed_during_the_download
+    # models that
     assert writes(supervisor) == []
+
+
+# Loop rounds that let cancellations and queued requests take effect
+LOOP_ROUNDS = 50
+
+# The options form's write, where the product asks for options
+OPTIONS_WRITES = (
+    [("addons.set_addon_options", PRODUCT.app_id, INSTALL_OPTIONS | FORM_OPTIONS)]
+    if FORM_OPTIONS
+    else []
+)
+
+
+class SupervisorInstallJobs:
+    """Install requests as the real Supervisor handles them.
+
+    Its request handler awaits the installation job and is not cancelled when
+    its client goes away, so an installation it has received finishes even
+    when Core cancels its request. A second request for the same app waits
+    for the first (JobConcurrency.QUEUE) and is then refused with
+    AppAlreadyInstalledError. Every download lasts until `download` is set.
+    """
+
+    def __init__(self, hass: HomeAssistant, supervisor: FakeSupervisor) -> None:
+        """Take over the fake's install call."""
+        self._hass = hass
+        self._supervisor = supervisor
+        self._queue = asyncio.Lock()
+        self.download = asyncio.Event()
+        self.answers: list[str] = []
+        """How each request ended for Core, in the order they ended."""
+        self.jobs: list[str] = []
+        """How each job ended in the Supervisor, in the order they ended."""
+        supervisor.store.install_addon = self._install_addon  # type: ignore[method-assign]
+
+    async def _install_addon(self, slug: str) -> None:
+        self._supervisor.call("store.install_addon", slug)
+        job = self._hass.async_create_background_task(
+            self._job(slug), f"Supervisor installs {slug}"
+        )
+        try:
+            # Core cancels its own wait, never the job
+            await asyncio.shield(job)
+        except asyncio.CancelledError:
+            self.answers.append("cancelled")
+            raise
+        except AppAlreadyInstalledError:
+            self.answers.append("already installed")
+            raise
+        self.answers.append("installed")
+
+    async def _job(self, slug: str) -> None:
+        async with self._queue:
+            if slug in self._supervisor.apps:
+                self.jobs.append("already installed")
+                raise AppAlreadyInstalledError(f"App {slug} is already installed")
+            await self.download.wait()
+            self._supervisor.apps[slug] = App(
+                slug, dict(self._supervisor.install_options)
+            )
+            self.jobs.append("installed")
+
+
+async def settle() -> None:
+    """Let the event loop run a bounded number of rounds."""
+    for _ in range(LOOP_ROUNDS):
+        await asyncio.sleep(0)
+
+
+async def run_until(condition: Callable[[], bool]) -> None:
+    """Let the event loop run until a condition holds, for a bounded number of rounds."""
+    for _ in range(LOOP_ROUNDS):
+        if condition():
+            return
+        await asyncio.sleep(0)
+    pytest.fail(f"no condition reached within {LOOP_ROUNDS} loop rounds")
+
+
+def install_requests(supervisor: FakeSupervisor) -> int:
+    """Return how many install requests reached the Supervisor."""
+    return supervisor.names().count("store.install_addon")
+
+
+def progressed_flows(hass: HomeAssistant) -> list[str]:
+    """Collect the flows Core reports as progressed.
+
+    data_entry_flow_progressed is what makes an open dialog ask for the next
+    step; without an open dialog nobody asks.
+    """
+    flow_ids: list[str] = []
+
+    @callback
+    def collect(event: Event) -> None:
+        flow_ids.append(event.data["flow_id"])
+
+    hass.bus.async_listen(EVENT_DATA_ENTRY_FLOW_PROGRESSED, collect)
+    return flow_ids
+
+
+def progress_done(hass: HomeAssistant, flow_id: str) -> bool:
+    """Return whether a flow stands at the end of a progress step.
+
+    No public API shows the type of a flow's current step (async_get gives
+    only its step ID, after a progress step the next one), hence the flow
+    manager's private index.
+    """
+    step = hass.config_entries.flow._progress[flow_id].cur_step
+    return step is not None and step["type"] is FlowResultType.SHOW_PROGRESS_DONE
+
+
+async def test_browser_gone_during_the_download(
+    hass: HomeAssistant, supervisor: FakeSupervisor
+) -> None:
+    """A setup whose browser went away during the download stops after it.
+
+    The download finishes, but then nothing asks for the options or starts
+    the app, and no service is added. Started again, the setup continues
+    with the installed app: it asks for the options (Caddy), starts the app
+    and adds the service.
+    """
+    install = SupervisorInstallJobs(hass, supervisor)
+    progressed = progressed_flows(hass)
+    first = await submit(hass, await start_user_flow(hass), {})
+    assert first["step_id"] == "install_app"
+    await run_until(lambda: install_requests(supervisor) == 1)
+
+    # From here on nobody calls the first flow: its browser is gone
+    install.download.set()
+    await hass.async_block_till_done()
+
+    assert install.jobs == ["installed"]
+    assert install.answers == ["installed"]
+    # Core reports the step as done, which only an open dialog acts on
+    assert progressed == [first["flow_id"]]
+    assert progress_done(hass, first["flow_id"])
+    assert hass.config_entries.flow.async_get(first["flow_id"])["step_id"] == (
+        "app_options" if FORM_OPTIONS else "start_app"
+    )
+    assert writes(supervisor) == [
+        ("store.add_repository", PRODUCT.repository_url),
+        ("store.install_addon", PRODUCT.app_id),
+    ]
+    assert not supervisor.apps[PRODUCT.app_id].started
+    assert hass.config_entries.async_entries(DOMAIN) == []
+
+    result = await answer_options(hass, await start_user_flow(hass))
+    assert len(hass.config_entries.flow.async_progress()) == 2
+    result = await finish_progress(hass, result, "start_app")
+    result = await finish_progress(hass, result, "wait_for_app")
+
+    assert_entry_created(result)
+    assert writes(supervisor) == [
+        ("store.add_repository", PRODUCT.repository_url),
+        ("store.install_addon", PRODUCT.app_id),
+        *OPTIONS_WRITES,
+        ("addons.start_addon", PRODUCT.app_id),
+    ]
+    assert supervisor.apps[PRODUCT.app_id].started
+    # Core removed the first flow along with the entry
+    assert hass.config_entries.flow.async_progress() == []
+
+
+async def test_browser_gone_during_the_start(
+    hass: HomeAssistant, supervisor: FakeSupervisor
+) -> None:
+    """A setup whose browser went away during the start adds no service.
+
+    The start finishes and the app runs, but nothing waits for its
+    announcement. Started again, the setup adds the running app at once.
+    """
+    supervisor.install(PRODUCT.app_id, **FORM_OPTIONS)
+    first = await start_user_flow(hass)
+    assert first["step_id"] == "start_app"
+
+    # From here on nobody calls the first flow: its browser is gone
+    await hass.async_block_till_done()
+
+    assert supervisor.apps[PRODUCT.app_id].started
+    assert progress_done(hass, first["flow_id"])
+    assert (
+        hass.config_entries.flow.async_get(first["flow_id"])["step_id"]
+        == "wait_for_app"
+    )
+    assert "discovery.list" not in supervisor.names()
+    assert hass.config_entries.async_entries(DOMAIN) == []
+
+    result = await start_user_flow(hass)
+
+    assert_entry_created(result)
+    assert writes(supervisor) == [("addons.start_addon", PRODUCT.app_id)]
+    assert hass.config_entries.flow.async_progress() == []
+
+
+async def test_second_setup_while_the_download_runs(
+    hass: HomeAssistant, supervisor: FakeSupervisor
+) -> None:
+    """A second setup during the first one's download waits for that download.
+
+    The first setup's browser is gone. The second asks to confirm again, then
+    waits for the same installation instead of requesting another, and adds
+    the service; the first setup goes away with it.
+    """
+    install = SupervisorInstallJobs(hass, supervisor)
+    first = await submit(hass, await start_user_flow(hass), {})
+    await run_until(lambda: install_requests(supervisor) == 1)
+
+    second = await start_user_flow(hass)
+    assert second["type"] is FlowResultType.FORM
+    assert second["step_id"] == "confirm_install"
+    second = await submit(hass, second, {})
+    assert second["step_id"] == "install_app"
+    await settle()
+    assert install_requests(supervisor) == 1
+
+    install.download.set()
+    second = await finish_progress(hass, second, "install_app")
+    second = await answer_options(hass, second)
+    second = await finish_progress(hass, second, "start_app")
+    second = await finish_progress(hass, second, "wait_for_app")
+
+    assert_entry_created(second)
+    assert install.jobs == ["installed"]
+    assert writes(supervisor) == [
+        ("store.add_repository", PRODUCT.repository_url),
+        ("store.install_addon", PRODUCT.app_id),
+        ("store.add_repository", PRODUCT.repository_url),
+        *OPTIONS_WRITES,
+        ("addons.start_addon", PRODUCT.app_id),
+    ]
+    assert first["flow_id"] != second["flow_id"]
+    assert hass.config_entries.flow.async_progress() == []
+
+
+async def test_dialog_closed_during_the_download(
+    hass: HomeAssistant, supervisor: FakeSupervisor
+) -> None:
+    """A dialog closed during the download leaves the installation to finish.
+
+    Closing it cancels Core's install request; the Supervisor installs the
+    app all the same. A second setup sends its own request, which the
+    Supervisor refuses after the first one has finished because the app is
+    installed: the setup takes that as installed, asks for the options
+    (Caddy), starts the app and adds the service.
+    """
+    install = SupervisorInstallJobs(hass, supervisor)
+    first = await submit(hass, await start_user_flow(hass), {})
+    await run_until(lambda: install_requests(supervisor) == 1)
+
+    hass.config_entries.flow.async_abort(first["flow_id"])
+    await run_until(lambda: install.answers == ["cancelled"])
+    assert hass.config_entries.flow.async_progress() == []
+    assert PRODUCT.app_id not in supervisor.apps
+
+    second = await start_user_flow(hass)
+    assert second["step_id"] == "confirm_install"
+    second = await submit(hass, second, {})
+    await run_until(lambda: install_requests(supervisor) == 2)
+    # The first download still runs, the second request waits for it
+    assert install.jobs == []
+
+    install.download.set()
+    second = await finish_progress(hass, second, "install_app")
+    second = await answer_options(hass, second)
+    second = await finish_progress(hass, second, "start_app")
+    second = await finish_progress(hass, second, "wait_for_app")
+
+    assert_entry_created(second)
+    assert install.answers == ["cancelled", "already installed"]
+    assert install.jobs == ["installed", "already installed"]
+    assert writes(supervisor) == [
+        ("store.add_repository", PRODUCT.repository_url),
+        ("store.install_addon", PRODUCT.app_id),
+        ("store.add_repository", PRODUCT.repository_url),
+        ("store.install_addon", PRODUCT.app_id),
+        *OPTIONS_WRITES,
+        ("addons.start_addon", PRODUCT.app_id),
+    ]
+
+
+class DialogLeftWaitingError(AssertionError):
+    """The known defect: no other failure counts as the expected one."""
+
+
+@pytest.mark.xfail(
+    strict=True,
+    raises=DialogLeftWaitingError,
+    reason=(
+        "Closing one of two dialogs that wait for the same download cancels the "
+        "AddonManager's install task that both flows await, so the other flow's "
+        "progress task ends cancelled and Core never tells its dialog to go on; "
+        "asyncio.shield around the shared install and start tasks in ha-shared's "
+        "flow.py would fix it."
+    ),
+)
+async def test_closing_one_of_two_dialogs_that_wait_for_one_download(
+    hass: HomeAssistant, supervisor: FakeSupervisor
+) -> None:
+    """Closing one of two dialogs that wait for one download keeps the other going.
+
+    Once the download has finished, the dialog still open is told to go on.
+    """
+    install = SupervisorInstallJobs(hass, supervisor)
+    progressed = progressed_flows(hass)
+    first = await submit(hass, await start_user_flow(hass), {})
+    await run_until(lambda: install_requests(supervisor) == 1)
+    second = await submit(hass, await start_user_flow(hass), {})
+    assert second["step_id"] == "install_app"
+    await settle()
+    assert install_requests(supervisor) == 1
+
+    hass.config_entries.flow.async_abort(first["flow_id"])
+    # Not hass.async_block_till_done() while the download runs: with the
+    # defect fixed the second flow's job waits for it
+    await settle()
+    install.download.set()
+    # The download runs in the Supervisor, not in a task Core waits for
+    await run_until(lambda: install.jobs == ["installed"])
+    await hass.async_block_till_done()
+
+    assert [flow["flow_id"] for flow in hass.config_entries.flow.async_progress()] == [
+        second["flow_id"]
+    ]
+    if second["flow_id"] not in progressed:
+        raise DialogLeftWaitingError(
+            "Core fired no data_entry_flow_progressed event for the second flow"
+        )
+    step_id = hass.config_entries.flow.async_get(second["flow_id"])["step_id"]
+    if step_id != ("app_options" if FORM_OPTIONS else "start_app"):
+        raise DialogLeftWaitingError(f"the second flow stands at {step_id}")
 
 
 async def test_stopped_app_is_started_without_installing(

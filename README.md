@@ -39,12 +39,15 @@ Needs Home Assistant 2026.11 or newer.
 2. Confirm. The integration adds the app repository `https://github.com/LinumIQ/ha-caddy-mtls`
    to your Home Assistant and installs the app (the download takes a few minutes). It then
    asks for your domain and an e-mail address for Let's Encrypt, and starts the app. Keep
-   the dialog open until it has finished: Home Assistant carries a setup on only while its
-   dialog is open. If it was closed, or the browser lost its connection, start the setup
-   again (**Set up** on the integration's page in the Marketplace); it continues from the
-   state the app is in.
-3. Finish the last dialog (**Skip and finish**). Home Assistant opens the service's page,
-   where **Visit** opens the app's panel.
+   the dialog open until the setup has finished: Home Assistant takes a setup to its next
+   step only while its dialog is open. If the dialog was closed or the browser lost its
+   connection, start the setup again (close the old dialog first if it is still open
+   somewhere): **Set up** on the integration's page in the Marketplace, or **Settings >
+   Devices & services > Add integration**. It continues from the state the app is in (see
+   [the app's documentation](caddy-mtls/DOCS.md#the-integrations-setup-stopped-before-it-finished)).
+3. Finish the last dialog (**Skip and finish**, or **Finish** once you have changed the
+   name or the area). Home Assistant opens the service's page, where **Visit** opens the
+   app's panel.
 
 Then download the client certificates (see [Getting started](#getting-started)).
 

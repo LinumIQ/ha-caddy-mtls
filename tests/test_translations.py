@@ -97,8 +97,8 @@ async def test_closing_text(hass: HomeAssistant) -> None:
     """The dialog at the end of the setup says how to open the app's panel.
 
     Once the flow has created the entry, the frontend shows the "config"
-    translation create_entry.<description or "default">; in every path of the
-    flow the app runs by then.
+    translation create_entry.<description or "default">; the flow passes no
+    description in any path (test_config_flow), so this text is the one shown.
     """
     texts = await translation.async_get_translations(hass, "en", "config", {DOMAIN})
     text = texts[f"component.{DOMAIN}.config.create_entry.default"]

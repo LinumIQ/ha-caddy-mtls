@@ -177,10 +177,11 @@ installed and running.
    download takes a few minutes). It then asks for the two options the app
    cannot start without, the domain and the e-mail address (see
    [Required Options](#required-options)), and starts the app. Keep the
-   dialog open until it has finished (if it was closed before that, see
-   [The integration's setup stopped before it finished](#the-integrations-setup-stopped-before-it-finished)).
-   When you finish the last dialog (**Skip and finish**), Home Assistant
-   opens the service's page, where **Visit** opens the app's panel.
+   dialog open until the setup has finished (if it was closed before that,
+   see [The integration's setup stopped before it finished](#the-integrations-setup-stopped-before-it-finished)).
+   When you finish the last dialog (**Skip and finish**, or **Finish** once
+   you have changed the name or the area), Home Assistant opens the
+   service's page, where **Visit** opens the app's panel.
 4. Set the other options you need (client names, a DNS provider, ...; see
    [Configuration](#configuration)) on the app's page, **Settings > Apps >
    Caddy mTLS Proxy**, tab **Configuration**, and restart the app.
@@ -1363,17 +1364,26 @@ app. Listed, green: it is in use - after a change, restart the app.
 
 ### The integration's setup stopped before it finished
 
-The app is installed but does not run, or the integration has no service:
-the dialog was closed, or the browser lost its connection to Home Assistant
-(a closed tab, a phone that went to sleep), while the integration was
-installing or starting the app. Home Assistant carries a setup on only
-while its dialog is open: the app's download goes on in the background, but
-nothing asks for the two options, starts the app or adds the service
-afterwards. Start the setup again: **Set up** on the integration's page in
-the Marketplace, or **Settings > Devices & services > Add integration >
-Caddy mTLS Proxy**. It continues from the state the app is in: it waits for
-an installation that is still running, asks for the two options if they are
-empty, starts an installed app and adds a running one at once.
+The app is installed but does not run, or **Settings > Devices & services**
+does not list Caddy mTLS Proxy, or lists it only as discovered: the setup's
+dialog was closed, or the browser lost its connection to Home Assistant (a
+closed tab, a phone that went to sleep), before the setup had finished
+(while the app was downloading, while the form for the domain and the
+e-mail address was open, or while the app was starting). Home Assistant
+takes a setup to its next step only while its dialog is open: a download or
+a start that is under way still finishes, but what follows it does not
+happen (after the download nothing asks for the two options or starts the
+app, and nothing adds the service).
+
+Close the old dialog first if it is still open somewhere (on another
+device, or one that still shows the download), then start the setup again:
+**Set up** on the integration's page in the Marketplace, **Add** where Home
+Assistant shows Caddy mTLS Proxy as discovered, or **Settings > Devices &
+services > Add integration > Caddy mTLS Proxy**. It continues from the
+state the app is in: while the download still runs it asks you to confirm
+again and then waits for it, it asks for the two options if they are empty
+and starts an installed app, and it adds a running app as soon as the app
+has announced itself (it waits up to a minute for that).
 
 ### "Cannot find integration caddy_mtls" in Home Assistant's log
 
