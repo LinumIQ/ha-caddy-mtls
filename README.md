@@ -7,8 +7,8 @@ Assistant. It gets a Let's Encrypt certificate for your domain and renews it, an
 it requires a **client certificate** (mutual TLS, mTLS) from every visitor: a device without
 one of your certificates does not even reach Home Assistant's login page. The app creates a certificate
 authority and one client certificate per person or device; you download them from the app's
-panel in the Home Assistant sidebar, revoke a single one when a phone is lost, and get a
-notification before certificates expire.
+panel inside Home Assistant, revoke a single one when a phone is lost, and get a notification
+before certificates expire.
 
 This repository holds two parts:
 
@@ -33,11 +33,10 @@ Needs Home Assistant 2026.11 or newer.
 [![Open this repository in the Marketplace of your Home Assistant.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=LinumIQ&repository=ha-caddy-mtls&category=integration)
 <!-- ha-marketplace:exclude-end -->
 
-1. Install the integration **Caddy mTLS Proxy** from the Marketplace, and restart Home
-   Assistant when asked.
-2. Go to **Settings > Devices & services > Add integration** and choose
-   **Caddy mTLS Proxy**.
-3. Confirm. The integration adds the app repository `https://github.com/LinumIQ/ha-caddy-mtls`
+1. Install the integration **Caddy mTLS Proxy** from the Marketplace. Home Assistant then
+   opens its setup. If it does not, restart Home Assistant if it asks you to, then go to
+   **Settings > Devices & services > Add integration** and choose **Caddy mTLS Proxy**.
+2. Confirm. The integration adds the app repository `https://github.com/LinumIQ/ha-caddy-mtls`
    to your Home Assistant and installs the app (the download takes a few minutes). It then
    asks for your domain and an e-mail address for Let's Encrypt, and starts the app.
 
@@ -67,12 +66,21 @@ Or by hand:
 3. Install **Caddy mTLS Proxy** from the store, set `domain` and `email` on its
    **Configuration** tab (for example `home.example.com` and your address) and start it.
 
+Without the integration, Home Assistant logs the error `Cannot find integration caddy_mtls`
+each time it starts and each time the app starts: the app announces itself for the
+integration, and nothing takes the announcement. It does no harm (see
+[Troubleshooting](caddy-mtls/DOCS.md#cannot-find-integration-caddy_mtls-in-home-assistants-log)).
+
 ## Getting started
 
 1. Forward the ports on your router (see Requirements above) and make your domain point to
    your public IP address.
-2. Open the app's panel (**Caddy mTLS Proxy** in the sidebar). It shows whether the public
-   certificate was issued, and if not, the last error and what to check.
+2. Open the app's panel: **Open Web UI** on the app's page (**Settings > Apps > Caddy mTLS
+   Proxy**), shown while the app runs. With the integration, **Visit** on its service page
+   opens it too (**Settings > Devices & services > Caddy mTLS Proxy**, then the service
+   **Caddy mTLS Proxy**). For an entry in the sidebar, switch on **Show in sidebar** on the
+   app's page; Home Assistant leaves it off when an app is installed. The panel shows
+   whether the public certificate was issued, and if not, the last error and what to check.
 3. Create a client for each person or device and download its certificate bundle; install it
    on the device (the documentation has guides for iOS, Android, Windows, macOS and Linux).
 4. On a device with a certificate, open your domain, for example `https://home.example.com`
@@ -81,7 +89,7 @@ Or by hand:
 
 ## What the integration shows
 
-One device, **Caddy mTLS Proxy**, with these entities:
+One service, **Caddy mTLS Proxy**, with these entities:
 
 | Entity | What it tells you |
 |---|---|

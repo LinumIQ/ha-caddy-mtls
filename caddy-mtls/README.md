@@ -9,7 +9,7 @@ A Home Assistant app that provides a Caddy reverse proxy with mutual TLS (mTLS) 
 
 - 🔒 **Automatic HTTPS** - Let's Encrypt certificates with automatic renewal
 - 🔐 **mTLS Authentication** - Require client certificates for access
-- 📱 **Easy Distribution** - certificate downloads in the app's web interface (Home Assistant sidebar, administrators only)
+- 📱 **Easy Distribution** - certificate downloads in the app's web interface (inside Home Assistant, administrators only)
 - 🚦 **Certificate status** - the web interface shows whether the Let's Encrypt certificate exists, and if not, the last error and what to check in the router; a Home Assistant notification while it is missing
 - 🏠 **HTTPS at home without a certificate** - optional second port for your local network (private addresses only, never forwarded)
 - 🔁 **No Home Assistant configuration needed** - the app asks Home Assistant whether it trusts it as a reverse proxy and adapts (option `forwarded_headers`); the web interface shows whether Home Assistant sees the visitors' own addresses and how to turn that on
@@ -31,13 +31,14 @@ during the move the new app is installed directly as an app and the
 integration is added last.
 
 **With the integration** (recommended; Home Assistant 2026.11 or newer):
-install the integration **Caddy mTLS Proxy** from the Marketplace, restart
-Home Assistant when asked, and add the integration under Settings > Devices
-& services. It installs the app, asks for the domain and the e-mail address
-the app cannot start without, and starts it; set further options on the
-app's page (Configuration). As long as the repository is not in the
-Marketplace's catalog, the Marketplace offers to add it as a custom
-repository (needs a connected GitHub account).
+install the integration **Caddy mTLS Proxy** from the Marketplace. Home
+Assistant then opens its setup (if it does not: restart Home Assistant if it
+asks you to, then add the integration under Settings > Devices & services).
+It installs the app, asks for the domain and the e-mail address the app
+cannot start without, and starts it; set further options on the app's page
+(Configuration). As long as the repository is not in the Marketplace's
+catalog, the Marketplace offers to add it as a custom repository (needs a
+connected GitHub account).
 
 [![Open the repository in the Marketplace of your Home Assistant.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=LinumIQ&repository=ha-caddy-mtls&category=integration)
 
@@ -161,8 +162,8 @@ app skips it with a warning).
 
 ### Revoking Access
 
-Revoking happens in the app's web interface (Home Assistant sidebar,
-administrators only):
+Revoking happens in the app's web interface (**Open Web UI** on the app's
+page, administrators only):
 
 - **One client** (e.g. a lost phone): click **Revoke** next to the client.
   Caddy refuses its certificate at once, without a restart, and the serial is

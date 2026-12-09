@@ -167,9 +167,12 @@ installed and running.
    integration **Caddy mTLS Proxy**. As long as the repository is not in the
    Marketplace's catalog, the Marketplace offers to add it as a custom
    repository, which needs a connected GitHub account.
-2. Restart Home Assistant when asked.
-3. **Settings > Devices & services > Add integration > Caddy mTLS Proxy**:
-   after a confirmation the integration adds the repository
+2. Home Assistant then opens the integration's setup. If it does not,
+   restart Home Assistant if it asks you to (it asks only when an earlier
+   copy of the integration was loaded since Home Assistant last started,
+   for example after removing and installing it again), then go to
+   **Settings > Devices & services > Add integration > Caddy mTLS Proxy**.
+3. After a confirmation the integration adds the repository
    `https://github.com/LinumIQ/ha-caddy-mtls` and installs the app (the
    download takes a few minutes). It then asks for the two options the app
    cannot start without, the domain and the e-mail address (see
@@ -193,9 +196,16 @@ Or by hand: **Settings > Apps > App store**, menu **Repositories**, add
    [Configuration](#configuration))
 4. Start the app
 
-**Then, either way:** open the app's web interface (Home Assistant
-sidebar). The card **Home Assistant connection** shows whether Home
-Assistant gets the visitors' own addresses, and how to change that (see
+**Then, either way:** open the app's web interface: **Open Web UI** on the
+app's page (**Settings > Apps > Caddy mTLS Proxy**), shown while the app
+runs. With the integration, **Visit** on its service page opens it too
+(**Settings > Devices & services > Caddy mTLS Proxy**, then the service
+**Caddy mTLS Proxy**). It gets an entry in the sidebar when you switch on
+**Show in sidebar** on the app's page; Home Assistant leaves that switch
+off when an app is installed.
+
+The card **Home Assistant connection** shows whether Home Assistant gets
+the visitors' own addresses, and how to change that (see
 [Home Assistant Core Configuration](#home-assistant-core-configuration)).
 Until 2.1.x this step was a requirement: without it, every request was
 answered `400: Bad Request`. Since 2.2.0 the app works without it.
@@ -308,13 +318,13 @@ Steps:
    Assistant allows that only while no app from it is installed (the
    LinumIQ Tunnel app moved to a repository of its own as well).
 9. Last, the integration (if you want it). If you were sent here by it, it
-   is installed already; otherwise install **Caddy mTLS Proxy** from the
-   Marketplace (see [Installation](#installation)) and restart Home
-   Assistant when asked. Then **Settings > Devices & services > Add
+   is installed already: go to **Settings > Devices & services > Add
    integration > Caddy mTLS Proxy** (or **Add** where Home Assistant shows
-   it as discovered): it finds the new app installed and running and only
-   connects to it - it installs nothing, asks for no options and does not
-   restart the app.
+   the app as discovered). Otherwise install **Caddy mTLS Proxy** from the
+   Marketplace (see [Installation](#installation)); Home Assistant then
+   opens its setup. Either way it finds the new app installed and running
+   and only connects to it - it installs nothing, asks for no options and
+   does not restart the app.
 
 *(Steps 1 to 5 and 7 to 9 were carried out on Home Assistant OS 18.4 with
 Home Assistant 2026.12.1; menus and buttons are named as in that version.
@@ -814,7 +824,8 @@ printer.home.example.com {
 
 ### Method 1: Web Interface (Recommended)
 
-1. Open the app's web UI from the Home Assistant sidebar (admin only)
+1. Open the app's web UI (**Open Web UI** on the app's page, or its entry
+   in the sidebar if you switched that on; admin only)
 2. Click the download button for each client certificate
 
 > The download links are served through Home Assistant Ingress and require an
@@ -1060,12 +1071,17 @@ the Supervisor for the integration `caddy_mtls`: its host name on the
 internal network (`fdbe5e59-caddy-mtls`), port 8099, the token and the API
 version (`discovery: [caddy_mtls]` in the app's configuration). The
 Supervisor passes such messages only to Home Assistant Core - other apps
-cannot read them -, keeps them across restarts, does not pass an unchanged
-message on again, and removes it when the app is uninstalled. The
-integration finds the app and its token this way; nothing has to be typed
-in. The announcement runs in the background and is repeated with a growing
-pause until the Supervisor takes it (one log line on success, one per failed
-attempt, never with the token).
+cannot read them -, keeps them across restarts, passes a message on again
+when it changed and after each start of the app (Supervisor 2026.11.0 or
+newer), and removes it when the app is uninstalled. The integration finds
+the app and its token this way; nothing has to be typed in. The
+announcement runs in the background and is repeated with a growing pause
+until the Supervisor takes it (one log line on success, one per failed
+attempt, never with the token). Without the integration, Core has no
+integration to pass the message to and logs an error each time it gets the
+message - at its own start and after each start of the app (see
+[Troubleshooting](#cannot-find-integration-caddy_mtls-in-home-assistants-log));
+the app is not affected.
 
 ## Web Certificate Manager
 
@@ -1340,6 +1356,20 @@ app. Listed, green: it is in use - after a change, restart the app.
 - Verify your API token has the correct permissions
 - Check that the domain is managed by the selected DNS provider
 - Wait a few minutes for DNS propagation
+
+### "Cannot find integration caddy_mtls" in Home Assistant's log
+
+Home Assistant writes this error, often followed by
+`Error doing job: Task exception was never retrieved` for the same cause
+(`UnknownHandler`, from `IntegrationNotFound`), when the app is installed
+and its integration is not: the app announces its status endpoint for the
+integration (see
+[Status endpoint and discovery](#status-endpoint-and-discovery-since-300)),
+and nothing is there to take the announcement. Home Assistant logs this
+each time it starts while the app runs, and each time the app starts while
+Home Assistant runs. It does no harm: nothing is set up or left behind, and
+the app works without the integration. It stops once the integration is
+installed (see [Installation](#installation)).
 
 ## Running outside Home Assistant (tests)
 
