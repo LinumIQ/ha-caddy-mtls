@@ -109,6 +109,9 @@ def assert_entry_created(result: Any, data: dict[str, Any] = ENTRY_DATA) -> None
     assert result["title"] == PRODUCT.name
     assert result["data"] == data
     assert result["result"].unique_id == DOMAIN
+    # The dialog then shows the text create_entry.default, with no placeholders
+    assert result["description"] is None
+    assert result["description_placeholders"] is None
 
 
 def assert_aborted(result: Any, reason: str, error: str | None = None) -> None:

@@ -16,7 +16,7 @@
       },
       "confirm_install": {
         "title": "Install the {app_name} app",
-        "description": "This adds the app repository {repository_url} to this Home Assistant and installs the app {app_name} from it. Downloading the app takes a few minutes.\n\nThe app works on its own as well; this integration installs and starts it and shows its status. [Documentation of the app]({docs_url})"
+        "description": "This adds the app repository {repository_url} to this Home Assistant and installs the app {app_name} from it. Downloading the app takes a few minutes; keep this dialog open until the setup has finished.\n\nThe app works on its own as well; this integration installs and starts it and shows its status. [Documentation of the app]({docs_url})"
       },
       "hassio_confirm": {
         "title": "Add the {app_name} app",
@@ -32,7 +32,7 @@
       "invalid_hostname": "Enter a host name such as home.example.com, without a scheme, port or path."
     },
     "progress": {
-      "install_app": "Adding the app repository {repository_url} and installing the {app_name} app. Downloading the app takes a few minutes.",
+      "install_app": "Adding the app repository {repository_url} and installing the {app_name} app. Downloading the app takes a few minutes; keep this dialog open.",
       "start_app": "Starting the {app_name} app. On a slow device this can take two minutes.",
       "wait_for_app": "Waiting for the {app_name} app to announce itself (up to a minute)."
     },
@@ -51,6 +51,9 @@
       "set_options_failed": "The app's settings could not be saved. The Supervisor answered: {error}",
       "start_failed": "The {app_name} app did not start ({error}). Its log (Settings > Apps > {app_name} > Log) tells why.",
       "still_starting": "The {app_name} app is still starting: its health check has not passed yet. Its log (Settings > Apps > {app_name} > Log) tells why. Once the app runs, Home Assistant finds it and offers this integration under Settings > Devices & services; you can also add the integration again then."
+    },
+    "create_entry": {
+      "default": "To create and download client certificates, or to see whether the public certificate was issued, open the app's panel: **Visit** on the service's page, or **Open Web UI** on the app's page (**Settings > Apps > Caddy mTLS Proxy**)."
     }
   },
   "entity": {

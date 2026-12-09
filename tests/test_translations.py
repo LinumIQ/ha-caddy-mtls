@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import entity_registry as er, translation
 from pytest_homeassistant.common import MockConfigEntry
 
 from .const import COMPONENT, DOMAIN, PRODUCT
@@ -30,7 +30,7 @@ def fields(text: str) -> set[str]:
 
 
 def test_flow_texts() -> None:
-    """Every abort reason, progress step and form of the flow has its text."""
+    """Every abort reason, progress step, form and created entry has its text."""
     config = STRINGS["config"]
     assert set(config["abort"]) == set(flow.ABORT_REASONS)
     assert set(config["progress"]) == set(flow.PROGRESS_STEPS)
@@ -48,6 +48,8 @@ def test_flow_texts() -> None:
         assert "error" not in config
     assert set(config["step"]) == forms
     assert fields(config["flow_title"]) == {"name"}
+    # The flow creates its entry without a description (test_config_flow)
+    assert set(config["create_entry"]) == {"default"}
 
 
 def test_flow_placeholders_are_given() -> None:
@@ -74,6 +76,8 @@ def test_flow_placeholders_are_given() -> None:
     # Core's own aborts give no placeholders
     for reason in ("already_configured", "not_hassio", "not_own_app"):
         assert fields(config["abort"][reason]) == set()
+    # Nor does the created entry (test_config_flow)
+    assert fields(config["create_entry"]["default"]) == set()
 
 
 class _FlowStub:
@@ -87,6 +91,25 @@ def _strings(node: Any) -> list[str]:
     if isinstance(node, str):
         return [node]
     return [text for value in node.values() for text in _strings(value)]
+
+
+async def test_closing_text(hass: HomeAssistant) -> None:
+    """The dialog at the end of the setup says how to open the app's panel.
+
+    Once the flow has created the entry, the frontend shows the "config"
+    translation create_entry.<description or "default">; in every path of the
+    flow the app runs by then.
+    """
+    texts = await translation.async_get_translations(hass, "en", "config", {DOMAIN})
+    text = texts[f"component.{DOMAIN}.config.create_entry.default"]
+    # The link on the service's page, where the dialog leads when it is
+    # finished (the frontend's label ui.panel.config.devices.open_configuration_url;
+    # the link is the device's configuration_url, test_init)
+    assert "**Visit** on the service's page" in text
+    # The app's page, and the button on it that opens the panel (the
+    # frontend's label ui.panel.config.apps.dashboard.open_web_ui)
+    assert f"Settings > Apps > {PRODUCT.name}" in text
+    assert "Open Web UI" in text
 
 
 def test_exception_texts() -> None:

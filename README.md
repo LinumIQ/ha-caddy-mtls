@@ -38,7 +38,13 @@ Needs Home Assistant 2026.11 or newer.
    **Settings > Devices & services > Add integration** and choose **Caddy mTLS Proxy**.
 2. Confirm. The integration adds the app repository `https://github.com/LinumIQ/ha-caddy-mtls`
    to your Home Assistant and installs the app (the download takes a few minutes). It then
-   asks for your domain and an e-mail address for Let's Encrypt, and starts the app.
+   asks for your domain and an e-mail address for Let's Encrypt, and starts the app. Keep
+   the dialog open until it has finished: Home Assistant carries a setup on only while its
+   dialog is open. If it was closed, or the browser lost its connection, start the setup
+   again (**Set up** on the integration's page in the Marketplace); it continues from the
+   state the app is in.
+3. Finish the last dialog (**Skip and finish**). Home Assistant opens the service's page,
+   where **Visit** opens the app's panel.
 
 Then download the client certificates (see [Getting started](#getting-started)).
 

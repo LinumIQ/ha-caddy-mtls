@@ -176,7 +176,11 @@ installed and running.
    `https://github.com/LinumIQ/ha-caddy-mtls` and installs the app (the
    download takes a few minutes). It then asks for the two options the app
    cannot start without, the domain and the e-mail address (see
-   [Required Options](#required-options)), and starts the app.
+   [Required Options](#required-options)), and starts the app. Keep the
+   dialog open until it has finished (if it was closed before that, see
+   [The integration's setup stopped before it finished](#the-integrations-setup-stopped-before-it-finished)).
+   When you finish the last dialog (**Skip and finish**), Home Assistant
+   opens the service's page, where **Visit** opens the app's panel.
 4. Set the other options you need (client names, a DNS provider, ...; see
    [Configuration](#configuration)) on the app's page, **Settings > Apps >
    Caddy mTLS Proxy**, tab **Configuration**, and restart the app.
@@ -1356,6 +1360,20 @@ app. Listed, green: it is in use - after a change, restart the app.
 - Verify your API token has the correct permissions
 - Check that the domain is managed by the selected DNS provider
 - Wait a few minutes for DNS propagation
+
+### The integration's setup stopped before it finished
+
+The app is installed but does not run, or the integration has no service:
+the dialog was closed, or the browser lost its connection to Home Assistant
+(a closed tab, a phone that went to sleep), while the integration was
+installing or starting the app. Home Assistant carries a setup on only
+while its dialog is open: the app's download goes on in the background, but
+nothing asks for the two options, starts the app or adds the service
+afterwards. Start the setup again: **Set up** on the integration's page in
+the Marketplace, or **Settings > Devices & services > Add integration >
+Caddy mTLS Proxy**. It continues from the state the app is in: it waits for
+an installation that is still running, asks for the two options if they are
+empty, starts an installed app and adds a running one at once.
 
 ### "Cannot find integration caddy_mtls" in Home Assistant's log
 
