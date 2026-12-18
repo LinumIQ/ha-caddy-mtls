@@ -182,6 +182,70 @@ class ThemeTests(unittest.TestCase):
                         self.assertNotRegex(body, r"accent|orange|--color-warn|#ff9d0b|#f08c00")
 
 
+class HiddenAttributeTests(unittest.TestCase):
+    """The page's scripts show and hide elements with the `hidden` attribute:
+    the Copy buttons (the suggested key's, each bundle password's), the
+    suggested key and its hints, "Suggest a key" where the browser cannot
+    make one. The browser's own [hidden] rule (display: none) loses against
+    every author rule that sets display, and the classes of these elements
+    do (.btn, .btn-secondary: inline-flex; .ha__suggest-out: flex): before
+    3.1.0 the empty key field and its Copy button showed before a key was
+    suggested, and Copy stayed where it could not copy. So app.css hides
+    every element with the attribute, with !important, which no other rule
+    may outweigh."""
+
+    @staticmethod
+    def top_level_rules(css: str) -> list[tuple[str, str]]:
+        """(selector, body) of every rule outside an at-rule's block."""
+        css = re.sub(r"/\*.*?\*/", "", css, flags=re.S)
+        rules, depth, start, selector = [], 0, 0, ""
+        for i, char in enumerate(css):
+            if char == "{":
+                if depth == 0:
+                    selector, start = css[start:i].strip(), i + 1
+                depth += 1
+            elif char == "}":
+                depth -= 1
+                if depth == 0:
+                    rules.append((selector, css[start:i]))
+                    start = i + 1
+            elif char == ";" and depth == 0:
+                start = i + 1  # an at-rule without a block (@import)
+        return rules
+
+    def test_app_css_hides_every_element_with_the_attribute(self):
+        bodies = [body for selector, body in self.top_level_rules((STATIC / "app.css").read_text())
+                  if selector == "[hidden]"]
+        self.assertEqual(len(bodies), 1, "a top-level [hidden] rule in app.css")
+        self.assertRegex(bodies[0], r"(^|;)\s*display:\s*none\s*!important\s*;")
+
+    def test_no_other_rule_sets_display_with_important(self):
+        for sheet in css_files():
+            text = re.sub(r"/\*.*?\*/", "", sheet.read_text(), flags=re.S)
+            for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", text):
+                if selector.strip() != "[hidden]":
+                    with self.subTest(css=sheet.name, selector=selector.strip()):
+                        self.assertNotRegex(body, r"display:[^;]*!important")
+
+    def test_the_elements_that_need_it(self):
+        """Hidden in the markup, and of a class that sets display."""
+        headerauth_html = (TEMPLATES / "_headerauth.html").read_text()
+        index = (TEMPLATES / "index.html").read_text()
+        self.assertIn('<button class="btn" type="button" id="ha-suggest">', headerauth_html)
+        self.assertIn('<div class="ha__suggest-out" id="ha-suggest-out" hidden>', headerauth_html)
+        self.assertIn('<button class="btn-secondary" type="button" id="ha-copy" hidden>Copy</button>', headerauth_html)
+        self.assertIn('<button class="btn-secondary" type="button" data-copy-from="p12-password-{{ loop.index }}"'
+                      " hidden>Copy</button>", index)
+        script = index[index.index("{% block scripts %}"):]
+        for toggle in ("button.hidden = true;", "copy.hidden = !canCopy;", "copy.hidden = true;",
+                       "button.hidden = false;"):
+            self.assertIn(toggle, script)
+        shared = dict(self.top_level_rules((STATIC / "shared" / "linumiq.css").read_text()))
+        self.assertIn("display: inline-flex;", shared[".btn,\n.btn-secondary,\n.btn-danger"])
+        app = dict(self.top_level_rules((STATIC / "app.css").read_text()))
+        self.assertIn("display: flex;", app[".ha__suggest-out"])
+
+
 @unittest.skipIf(jinja2 is None, "Jinja2 not installed (run inside the app image)")
 class RenderTests(unittest.TestCase):
     """The dashboard and the card as the panel renders them."""
@@ -260,6 +324,9 @@ class RenderTests(unittest.TestCase):
                       "          use the old name, for example Advanced SSH &amp; Web Terminal", html)
         self.assertNotIn("in the SSH app", html)
         self.assertIn('class="clients__mirror"', html)
+        # The copy is made only with mTLS on (init-caddy); the paragraph is
+        # shown in both modes.
+        self.assertIn("At every start with mTLS on, the app also copies the CA", html)
         # 3.1.0: the bundles' passwords stay in the panel.
         self.assertIn("Their passwords are not copied: they are only on the cards above.", html)
         for rt in (None, public_cert.Runtime(domain="home.example.org", started_at=self.NOW)):

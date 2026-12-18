@@ -11,6 +11,14 @@
   --meta-label-width: 12rem;
 }
 
+/* An element with the `hidden` attribute stays hidden, whatever display a
+   class gives it (.btn-secondary, .ha__suggest-out, ...): the browser's own
+   [hidden] rule loses against an author rule. The page's scripts show and
+   hide the Copy buttons, the suggested key and its hints with `hidden`. */
+[hidden] {
+  display: none !important;
+}
+
 /* ---------- Status colours (badges: .status from the shared UI) ---------- */
 .status-active,
 .pc-badge--ok {

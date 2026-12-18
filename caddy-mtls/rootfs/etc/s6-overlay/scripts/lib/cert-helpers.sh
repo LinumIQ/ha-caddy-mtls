@@ -228,7 +228,12 @@ _ch_password_usable() {
 # that file (`file:`, the first line), never from its command line (visible
 # in /proc) or the environment. `-legacy` (RC2/3DES): older Apple / Android
 # importers need it; OpenSSL 3 opens such a bundle only with `-legacy` as
-# well. The bundle is created with mode 600.
+# well. The bundle is created with mode 600. Quiet on success; if the export
+# fails, openssl's output goes to stderr (_ch_openssl_quiet), so that the
+# caller's message is preceded by the reason. That output cannot hold the
+# password: openssl names the files it could not open or read ("Can't open
+# file <path>", "Error reading password from BIO", ...), never what a
+# password file contains.
 # Arguments:
 #   $1 - client name
 #   $2 - output file
@@ -236,7 +241,7 @@ _ch_password_usable() {
 ###############################################################################
 _ch_export_p12() {
     local client_name="$1" out="$2" pass_file="$3"
-    ( umask 077 && openssl pkcs12 -export \
+    ( umask 077 && _ch_openssl_quiet pkcs12 -export \
         -out "${out}" \
         -inkey "${CERT_DIR}/mTLS-client-${client_name}.key" \
         -in "${CERT_DIR}/mTLS-client-${client_name}.crt" \
@@ -256,7 +261,8 @@ _ch_export_p12() {
 # a bundle that does not open with it, which the next start exports again
 # with that password (heal_client_bundle). The next start removes the
 # temporary files. So no bundle is left whose password is not in its
-# password file. Returns 1 (and removes the temporary files) on failure.
+# password file. Returns 1 (and removes the temporary files) on failure;
+# the reason (openssl's output, or the generator's warning) is on stderr.
 # Arguments:
 #   $1 - client name
 ###############################################################################
@@ -267,7 +273,7 @@ _ch_new_bundle() {
 
     rm -f "${client_p12}.tmp" "${client_pass}.tmp"
     if _ch_write_new_password "${client_pass}.tmp" \
-            && _ch_export_p12 "${client_name}" "${client_p12}.tmp" "${client_pass}.tmp" >/dev/null 2>&1 \
+            && _ch_export_p12 "${client_name}" "${client_p12}.tmp" "${client_pass}.tmp" \
             && chmod 600 "${client_p12}.tmp" \
             && mv -f "${client_pass}.tmp" "${client_pass}" \
             && mv -f "${client_p12}.tmp" "${client_p12}"; then
@@ -296,7 +302,8 @@ client_p12_opens() {
 # Export a client's .p12 bundle again from its key and certificate with the
 # password in its password file (replaced atomically, mode 600). Returns 1
 # and leaves the bundle as it was if the password file is not usable, the
-# key or certificate is missing or the export fails.
+# key or certificate is missing or the export fails (openssl's reason on
+# stderr).
 # Arguments:
 #   $1 - client name
 ###############################################################################
@@ -311,7 +318,7 @@ reencrypt_client_p12() {
     [[ -s "${client_key}" && -s "${client_crt}" ]] || return 1
     _ch_password_usable "${client_pass}" || return 1
     rm -f "${tmp}"
-    if _ch_export_p12 "${client_name}" "${tmp}" "${client_pass}" >/dev/null 2>&1 \
+    if _ch_export_p12 "${client_name}" "${tmp}" "${client_pass}" \
             && chmod 600 "${tmp}" \
             && mv -f "${tmp}" "${client_p12}"; then
         return 0
@@ -335,7 +342,8 @@ reencrypt_client_p12() {
 #                 password was made and the bundle exported with it
 #   missing       an export was needed, but the key or the certificate is
 #                 missing (nothing changed)
-#   failed        the export failed (nothing changed)
+#   failed        the export failed (nothing changed; openssl's reason is on
+#                 stderr)
 # Returns 1 for "missing" and "failed", else 0. Never prints a password.
 # Arguments:
 #   $1 - client name

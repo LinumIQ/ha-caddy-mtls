@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Every client's `.p12` bundle has a password of its own.** The app makes
   a new random password with every bundle it issues - at the start for a
-  new name in `client_names`, and with **Add**, **Regenerate** and
+  new name in `client_names`, and with **Create client**, **Regenerate** and
   **Regenerate CA** in the web interface: 20 lowercase letters and digits
   in four groups of five, joined by hyphens. The web interface shows it on
   the client's card under **Client certificates** (click **Password of the
@@ -26,8 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   password is not logged). Certificates and keys stay the same: devices
   that imported a bundle keep working and need nothing. A bundle downloaded
   before still opens with the old password; for a new device, download the
-  bundle again and use the password on the client's card. With mTLS on, the
-  copies in the `certs` folder are replaced at that start as well.
+  bundle again and use the password on the client's card. If such a copy
+  may have reached someone else, use **Regenerate** for that client (a new
+  certificate; the old one is revoked). With mTLS on, the copies in the
+  `certs` folder are replaced at that start as well.
 - At every start the app checks that each active client's bundle opens with
   its password and exports a missing or damaged one again from the client's
   key and certificate with the same password (one log line each).
@@ -43,11 +45,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 - **The option `client_cert_password`.** A value saved with an earlier
-  version is ignored: the Supervisor no longer passes it to the app and logs
-  a warning when the app starts (`Option 'client_cert_password' does not
-  exist in the schema for Caddy mTLS Proxy (...)`), and the configuration's
-  YAML view shows it until the configuration is saved the next time.
-  Nothing has to be done about it.
+  version is ignored: the Supervisor no longer passes it to the app. Until
+  the configuration is saved again, the Supervisor logs a warning at every
+  start of the app and about once a day (`Option 'client_cert_password' does
+  not exist in the schema for Caddy mTLS Proxy (...)`), and the
+  configuration's YAML view shows the value. Nothing has to be done about
+  it.
+
+### Fixed
+
+- **Header authentication card: the key field and Copy.** Below **Suggest a
+  key** the card showed an empty key field and a **Copy** button before a
+  key was suggested. With Home Assistant opened over plain HTTP, **Copy**
+  stayed beside a suggested key although a click on it did nothing
+  (browsers let a page copy only over HTTPS), and where the browser refused
+  to copy, it stayed after the click. The stylesheet's rules for buttons and
+  for the field's row overrode the attribute that hides them. Now the field
+  appears with the suggested key, and **Copy** only where the browser can
+  copy; elsewhere the card asks you to select the key and copy it (Ctrl+C or
+  Cmd+C). The new **Copy** beside a bundle's password follows the same rule.
 
 ## [3.0.1] - 2026-12-08
 

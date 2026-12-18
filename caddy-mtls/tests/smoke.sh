@@ -970,15 +970,18 @@ if wait_for "${BOOT_TIMEOUT}" booted; then
         cexec cmp -s /config/certs/mTLS-client-carol.p12 /data/certs/mTLS-client-carol.p12 &&
         cexec cmp -s /config/certs/mTLS-client-dave-phone.p12 /data/certs/mTLS-client-dave-phone.p12 &&
         ! cexec ls /config/certs | grep -F "password" >/dev/null'
-    check "restart: the shared password of 3.0.1 not in the log" logs_lack_secret "${P12_PASS_FILE}"
     check "restart: no bundle password in the log" eval '
         cexec sh -c "cat /data/certs/mTLS-client-*.p12.password" >"${WORK}/restart-passwords" &&
         test "$(grep -cE "${P12_PASSWORD_RE}" "${WORK}/restart-passwords")" == 3 &&
         logs_lack_secret "${WORK}/restart-passwords"'
     # For the second restart: the bundles, their passwords and the serials
-    # must stay as they are.
-    bundles_before="$(cexec sh -c 'sha256sum /data/certs/*.p12 /data/certs/*.p12.password' 2>/dev/null)"
-    serials_before="$(state '[.clients[] | "\(.name)=\(.serial)"] | join(",")')"
+    # must stay as they are. If they cannot be read here (sha256sum fails
+    # without a bundle or a password file, jq without state.json), the values
+    # are empty and restart2's check fails: the run goes on (set -e would end
+    # it here).
+    bundles_before="$(cexec sh -c 'sha256sum /data/certs/*.p12 /data/certs/*.p12.password' 2>/dev/null)" ||
+        bundles_before=""
+    serials_before="$(state '[.clients[] | "\(.name)=\(.serial)"] | join(",")')" || serials_before=""
     check "restart: clean docker stop (< 10 s, exit 0, no s6 warnings)" stop_cleanly
 else
     fail "restart: app booted (invalid client_names entries do not block the start)"

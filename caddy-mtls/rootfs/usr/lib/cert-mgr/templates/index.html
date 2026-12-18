@@ -190,8 +190,9 @@
 
         {% if rt and rt.config_folder %}
         <p class="clients__mirror">
-          At every start the app also copies the CA certificate, the CRL
-          and the active clients' <code>.p12</code> bundles to the folder
+          At every start with mTLS on, the app also copies the CA
+          certificate, the CRL and the active clients' <code>.p12</code>
+          bundles to the folder
           <code>{{ rt.config_folder }}/certs/</code> - called
           <code>{{ rt.config_folder_legacy }}/certs/</code> in apps that still
           use the old name, for example Advanced SSH &amp; Web Terminal.

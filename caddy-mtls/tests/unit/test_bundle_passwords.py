@@ -177,15 +177,59 @@ class Certs:
         """heal_client_bundle as init-caddy calls it: its word, captured
         in a command substitution under init-caddy's shell options (which
         drops the line break)."""
-        done = self.bash(f'result="$(heal_client_bundle {shlex.quote(name)})" || true\n'
-                         'printf "%s" "${result}"')
-        return done.stdout
+        return self.heal_logged(name).stdout
+
+    def heal_logged(self, name: str, env: dict | None = None) -> subprocess.CompletedProcess:
+        """heal(), with what goes to init-caddy's log: stderr."""
+        return self.bash(f'result="$(heal_client_bundle {shlex.quote(name)})" || true\n'
+                         'printf "%s" "${result}"', env=env)
 
     def mode(self, path: Path) -> int:
         return stat.S_IMODE(path.lstat().st_mode)
 
     def temporary_files(self) -> list[str]:
         return sorted(p.name for p in self.dir.iterdir() if p.name.endswith(".tmp"))
+
+    def failing_export(self, step: str) -> tuple[dict[str, str], Path]:
+        """`openssl` on PATH wrapped around the real one: for `pkcs12
+        -export` the wrapper keeps a copy of the password file the helpers
+        pass (-passout file:) as a witness and changes one argument, so that
+        the REAL openssl fails - step certfile: the CA certificate is
+        missing; inkey: a key that matches no certificate; out: the bundle
+        cannot be written; passout: the password file cannot be opened.
+        Every other call goes to the real openssl unchanged. Returns the
+        environment for Certs.bash (self.env with the additions) and the
+        witness; the missing file is self.root / "missing"."""
+        stub = self.root / "bin"
+        stub.mkdir(exist_ok=True)
+        other_key = self.root / "other.key"
+        if not other_key.exists():
+            subprocess.run(["openssl", "ecparam", "-name", "prime256v1", "-genkey", "-noout", "-out",
+                            str(other_key)], capture_output=True, check=True)
+        (stub / "openssl").write_text(
+            "#!/bin/bash\n"
+            f"real={shlex.quote(shutil.which('openssl') or 'openssl')}\n"
+            'if [[ "$1" == pkcs12 && "$2" == -export ]]; then\n'
+            "    args=()\n"
+            "    while (( $# )); do\n"
+            '        case "$1" in\n'
+            '            -passout) cp "${2#file:}" "${STUB_WITNESS}"\n'
+            '                [[ "${STUB_BREAK}" == passout ]] && set -- "$1" "file:${STUB_MISSING}" "${@:3}" ;;\n'
+            '            -certfile) [[ "${STUB_BREAK}" == certfile ]] && set -- "$1" "${STUB_MISSING}" "${@:3}" ;;\n'
+            '            -inkey) [[ "${STUB_BREAK}" == inkey ]] && set -- "$1" "${STUB_OTHER_KEY}" "${@:3}" ;;\n'
+            '            -out) [[ "${STUB_BREAK}" == out ]] && set -- "$1" "${STUB_MISSING}/bundle.p12" "${@:3}" ;;\n'
+            "        esac\n"
+            '        args+=("$1"); shift\n'
+            "    done\n"
+            '    exec "${real}" "${args[@]}"\n'
+            "fi\n"
+            'exec "${real}" "$@"\n')
+        (stub / "openssl").chmod(0o755)
+        witness = self.root / "witness"
+        witness.unlink(missing_ok=True)
+        return self.env | {"PATH": f"{stub}:{self.env['PATH']}", "STUB_BREAK": step,
+                           "STUB_WITNESS": str(witness), "STUB_MISSING": str(self.root / "missing"),
+                           "STUB_OTHER_KEY": str(other_key)}, witness
 
 
 @unittest.skipIf(MISSING, MISSING or "")
@@ -310,9 +354,41 @@ class IssuanceTests(unittest.TestCase):
         done = self.certs.bash("generate_client_cert alice", env=env, check=False)
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("Failed to export PKCS#12 for 'alice'", done.stderr)
+        # openssl's reason first, then the helper's message.
+        self.assertIn("stub: pkcs12 refused", done.stderr)
+        self.assertLess(done.stderr.index("stub: pkcs12 refused"),
+                        done.stderr.index("Failed to export PKCS#12 for 'alice'"))
         for ending in (".p12", ".p12.password"):
             self.assertFalse(self.certs.file("alice", ending).exists(), ending)
         self.assertEqual(self.certs.temporary_files(), [])
+
+    def test_openssl_s_reason_is_logged_never_the_password(self):
+        """The real openssl fails during the export (Certs.failing_export:
+        three times after it has read the password, once because it cannot
+        open the password file): its reason is on stderr (init-caddy's or
+        the panel's log), before the helper's message; neither the password
+        it was given nor any other is."""
+        missing = str(self.certs.root / "missing")
+        reasons = {  # in openssl 3.0 to 3.5 (apps/pkcs12.c, apps/lib/apps.c)
+            "certfile": missing,  # "Could not open file or uri for loading ... from <file>"
+            "inkey": "matches private key",  # "No cert in -in file '<file>' matches private key"
+            "out": missing,  # "pkcs12: Can't open "<file>" for writing, ..."
+            "passout": missing,  # "Can't open file <file>", "Error getting passwords"
+        }
+        for step, reason in reasons.items():
+            with self.subTest(step=step):
+                env, witness = self.certs.failing_export(step)
+                done = self.certs.bash("generate_client_cert alice", env=env, check=False)
+                self.assertNotEqual(done.returncode, 0)
+                password = witness.read_text()[:-1]
+                self.assertRegex(password, f"^{PASSWORD_RE.pattern}$")
+                self.assertIn(reason, done.stderr)
+                self.assertLess(done.stderr.index(reason), done.stderr.index("Failed to export PKCS#12 for 'alice'"))
+                self.assertNotIn(password, done.stdout + done.stderr)
+                self.assertIsNone(PASSWORD_RE.search(done.stdout + done.stderr))
+                for ending in (".p12", ".p12.password"):
+                    self.assertFalse(self.certs.file("alice", ending).exists(), ending)
+                self.assertEqual(self.certs.temporary_files(), [])
 
     def test_constants_are_the_same_everywhere(self):
         done = self.certs.bash('printf "%s %s" "${BUNDLE_PASSWORD_SUFFIX}" "${BUNDLE_PASSWORD_SYMBOLS}"')
@@ -400,8 +476,7 @@ class HealTests(unittest.TestCase):
         for name in ("alice", "bob"):
             self.assertIsNone(self.certs.opens(name, OLD_DEFAULT))
         self.assertEqual(self.keys_and_certificates(), before)
-        self.assertNotIn(alice, done.stderr)
-        self.assertNotIn(bob, done.stderr)
+        self.assertEqual(done.stderr, "")  # quiet when it succeeds (init-caddy logs its own line)
         # The next start changes nothing.
         self.assertEqual(self.certs.heal("alice"), "ok")
         self.assertEqual(self.certs.password("alice")[:-1], alice)
@@ -484,18 +559,48 @@ class HealTests(unittest.TestCase):
 
     def test_failed_export(self):
         """openssl cannot export (here the CA certificate is gone): nothing
-        changes, no temporary file stays, "failed"."""
+        changes, no temporary file stays, "failed"; openssl's reason goes to
+        init-caddy's log (stderr), which holds no password - neither alice's
+        new one (3.0.1 layout: a new password) nor bob's stored one (his
+        bundle is exported again with it)."""
         self.certs.export_like_3_0_1("alice")
         bundle = sha256(self.certs.file("alice", ".p12"))
-        self.certs.dir.joinpath("mTLS-CA.crt").rename(self.certs.root / "ca.crt")
-        self.assertEqual(self.certs.heal("alice"), "failed")
+        ca = self.certs.dir / "mTLS-CA.crt"
+        ca.rename(self.certs.root / "ca.crt")
+        done = self.certs.heal_logged("alice")
+        self.assertEqual(done.stdout, "failed")
+        self.assertIn(str(ca), done.stderr)  # openssl names the file it could not load
+        self.assertIsNone(PASSWORD_RE.search(done.stderr))
         self.assertFalse(self.certs.file("alice", ".p12.password").exists())
         self.assertEqual(sha256(self.certs.file("alice", ".p12")), bundle)
         self.assertEqual(self.certs.temporary_files(), [])
         self.certs.file("bob", ".p12").unlink()
         password = self.certs.password("bob")
-        self.assertEqual(self.certs.heal("bob"), "failed")
+        done = self.certs.heal_logged("bob")
+        self.assertEqual(done.stdout, "failed")
+        self.assertIn(str(ca), done.stderr)
+        self.assertIsNone(PASSWORD_RE.search(done.stderr))
         self.assertEqual(self.certs.password("bob"), password)
+
+    def test_failed_export_with_the_password_in_hand(self):
+        """As above, but openssl fails after it has read the password
+        (Certs.failing_export): the password it was given is not in the
+        log, for a new password (alice) and a stored one (bob)."""
+        self.certs.export_like_3_0_1("alice")
+        self.certs.file("bob", ".p12").unlink()
+        for name in ("alice", "bob"):
+            for step in ("certfile", "inkey", "out"):
+                with self.subTest(name=name, step=step):
+                    env, witness = self.certs.failing_export(step)
+                    done = self.certs.heal_logged(name, env=env)
+                    self.assertEqual(done.stdout, "failed")
+                    password = witness.read_text()[:-1]
+                    self.assertRegex(password, f"^{PASSWORD_RE.pattern}$")
+                    self.assertNotEqual(done.stderr.strip(), "")  # openssl's reason
+                    self.assertNotIn(password, done.stdout + done.stderr)
+                    self.assertIsNone(PASSWORD_RE.search(done.stderr))
+                    self.assertEqual(self.certs.temporary_files(), [])
+        self.assertFalse(self.certs.file("alice", ".p12.password").exists())
 
 
 class InitCaddyTests(unittest.TestCase):
@@ -712,21 +817,22 @@ class PanelTests(unittest.TestCase):
             self.assertNotIn(password, output)  # ... without a password
 
     def test_a_failed_issuance_names_no_password(self):
-        """The export fails after the password was made: the flash error, the
-        log lines (with the helpers' output) and the folder hold none."""
-        stub = self.certs.root / "bin"
-        stub.mkdir()
-        (stub / "openssl").write_text(
-            '#!/bin/sh\nif [ "$1" = pkcs12 ]; then echo "stub: pkcs12 refused" >&2; exit 1; fi\n'
-            f'exec {shlex.quote(shutil.which("openssl"))} "$@"\n')
-        (stub / "openssl").chmod(0o755)
-        with mock.patch.dict(os.environ, {"PATH": f"{stub}:{os.environ.get('PATH', '/usr/bin:/bin')}"}), \
+        """The real openssl fails after it has read the new password
+        (Certs.failing_export: the CA certificate is missing): the log lines
+        (with the helpers' output) have openssl's reason; neither they, the
+        flash error nor the folder hold the password."""
+        env, witness = self.certs.failing_export("certfile")
+        with mock.patch.dict(os.environ, {k: v for k, v in env.items() if k == "PATH" or k.startswith("STUB_")}), \
                 self.assertLogs("cert-mgr", level="DEBUG") as logs:
             answer = self.request("POST", "/api/clients", {"name": "dave"})
         self.assertEqual(answer.status, 303)
         self.assertTrue(answer.headers["location"].startswith(f"{INGRESS_PATH}/?error=Failed+to+create+client"))
         output = "\n".join(logs.output)
         self.assertIn("Failed to export PKCS#12 for 'dave'", output)
+        self.assertIn(str(self.certs.root / "missing"), output)  # openssl's reason
+        password = witness.read_text()[:-1]
+        self.assertRegex(password, f"^{PASSWORD_RE.pattern}$")
+        self.assertNotIn(password, output + answer.headers["location"])
         self.assertIsNone(PASSWORD_RE.search(output + answer.headers["location"]))
         self.assertFalse(self.certs.file("dave", ".p12.password").exists())
         self.assertEqual(self.certs.temporary_files(), [])

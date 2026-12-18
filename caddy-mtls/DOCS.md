@@ -888,7 +888,8 @@ same:
 
 The copy is refreshed only when the app starts: a client you create,
 regenerate or revoke in the web interface, and a regenerated CA, show up there
-after the next restart. Since 2.3.0 the bundle of a client that is no longer
+after the next restart. With mTLS off the app neither copies nor removes
+anything there. Since 2.3.0 the bundle of a client that is no longer
 active is removed from the folder at the start (before, it stayed there).
 The copies are for download only: deleting them revokes nothing.
 
@@ -1187,7 +1188,7 @@ again, so pick a new name for a replacement device.
 
 Every client's `.p12` bundle has a password of its own. The app makes it
 together with the bundle whenever it issues a certificate - at the start for
-a new name in `client_names`, and with **Add**, **Regenerate** and
+a new name in `client_names`, and with **Create client**, **Regenerate** and
 **Regenerate CA** in the web interface: a new certificate always comes with
 a new password, never with one of an earlier bundle. A password has 20
 characters in four groups of five, joined by hyphens (for example
@@ -1197,8 +1198,8 @@ drawn from the kernel's random source (about 99 bits).
 
 - **Where you see it:** in the web interface under **Client certificates**,
   on the client's card - click **Password of the .p12 bundle**. A click on
-  the password selects all of it; **Copy** appears when Home Assistant is
-  opened over HTTPS (browsers let a page copy only there). Revoked clients
+  the password selects all of it; **Copy** appears only when Home Assistant
+  is opened over HTTPS (browsers let a page copy only there). Revoked clients
   show none. Give each user the password of their own bundle, by another way
   than the bundle itself: whoever has both can use the certificate.
 - **Where it is kept:** beside the bundle in the app's private storage,
@@ -1230,17 +1231,21 @@ own: ...`).
 - Devices that imported a bundle keep working and need nothing: the
   certificates and keys stay the same.
 - A bundle downloaded before the update still opens with the old password.
-  For a new device, download the bundle again and use the password on the
-  client's card; with mTLS on, the copies in the `certs` folder are
-  replaced at the start as well.
+  If such a copy may have reached someone else, use **Regenerate** for that
+  client: it issues a new certificate and revokes the old one. For a new
+  device, download the bundle again and use the password on the client's
+  card; with mTLS on, the copies in the `certs` folder are replaced at the
+  start as well.
 - The bundles of revoked clients stay as they were; their certificates are
   revoked, whatever the password.
-- A saved value of `client_cert_password` is ignored. The Supervisor no
-  longer passes it to the app and logs a warning when the app starts
+- A saved value of `client_cert_password` is ignored: the Supervisor no
+  longer passes it to the app. Until you save the configuration again, the
+  Supervisor logs a warning at every start of the app and about once a day
   (**Settings > System > Logs**, Supervisor: `Option 'client_cert_password'
-  does not exist in the schema for Caddy mTLS Proxy (fdbe5e59_caddy_mtls)`).
-  The configuration's YAML view (**Edit in YAML**) still shows the value
-  until you save the configuration the next time, which removes it.
+  does not exist in the schema for Caddy mTLS Proxy (fdbe5e59_caddy_mtls)`),
+  and the configuration's YAML view (**Edit in YAML**) still shows the
+  value. Saving the configuration once removes it, and the warning stops
+  (to do it now: delete its line in **Edit in YAML**, then **Save**).
 
 ## Certificate Revocation
 
