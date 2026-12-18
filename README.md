@@ -91,7 +91,8 @@ integration, and nothing takes the announcement. It does no harm (see
    app's page; Home Assistant leaves it off when an app is installed. The panel shows
    whether the public certificate was issued, and if not, the last error and what to check.
 3. Create a client for each person or device and download its certificate bundle; install it
-   on the device (the documentation has guides for iOS, Android, Windows, macOS and Linux).
+   on the device with the bundle's own password, which the client's card in the panel shows
+   (the documentation has guides for iOS, Android, Windows, macOS and Linux).
 4. On a device with a certificate, open your domain, for example `https://home.example.com`
    (at home `https://home.example.com:8443`, unless your router passes the public address
    back into your network).

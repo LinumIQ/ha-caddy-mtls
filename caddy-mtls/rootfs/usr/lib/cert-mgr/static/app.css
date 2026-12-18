@@ -466,6 +466,35 @@
   font-style: italic;
 }
 
+/* The bundle's password (3.1.0): a row of its own below the client's name,
+   details and buttons, revealed by a click (details.disclosure from the
+   shared UI). Monospace with the hyphens between the groups; one click
+   selects the whole password. */
+.client-card__password {
+  grid-column: 1 / -1;
+}
+
+.client-card__password-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.client-card__password-value {
+  font-size: var(--text-base);
+  letter-spacing: 0.06em;
+  -webkit-user-select: all;
+  user-select: all;
+}
+
+.client-card__password-note,
+.client-card__password-missing {
+  margin: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
 .clients__mirror {
   margin: var(--space-4) 0 0;
   color: var(--color-text-muted);

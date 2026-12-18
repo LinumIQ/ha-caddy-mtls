@@ -76,8 +76,13 @@ SKIP_PANEL = "panel dependencies not installed (requirements.txt; CADDY_MTLS_TES
 DOMAIN = "home.example.com"
 EMAIL = "owner.private@example.net"
 # Secrets of the fixtures: the options of type password, the e-mail option,
-# the integration token, and (written below) the contents of every key file.
-P12_PASSWORD = "p12-Pass-" + "7" * 12
+# the integration token, the clients' bundle passwords (their password
+# files, since 3.1.0) and (written below) the contents of every key file.
+P12_PASSWORD = "q4m8z-2fht7-wk9bn-r3pv6"
+#: Another client's password, and one in a temporary file (an export that
+#: was interrupted).
+P12_PASSWORD_OTHER = "h7x2c-m9tq4-bn6wk-z8r3e"
+P12_PASSWORD_TMP = "d5gp8-k2wr7-s9nh3-y4tm6"
 DNS_TOKEN = "dns-api-token-" + "Q" * 20
 HEADER_KEY = "header-key-" + "z" * 40
 TOKEN = "IntegrationToken_" + "x" * 30
@@ -190,6 +195,7 @@ class Fixture:
         self.upstream_file = self.root / "upstream.json"
         self.custom_file = self.root / "custom.json"
         self.options_file = self.root / "options.json"
+        self.cert_dir = self.root / "certs"
         self.key_contents: list[str] = []
         for target, value in (
             (public_cert, ("RUNTIME_FILE", self.runtime_file)),
@@ -197,17 +203,27 @@ class Fixture:
             (customconf, ("STATE_FILE", self.custom_file)),
             (integration_status, ("STATE_FILE", self.state_file)),
             (integration_status, ("OPTIONS_FILE", self.options_file)),
+            (integration_status, ("CERT_DIR", self.cert_dir)),
         ):
             patcher = mock.patch.object(target, *value)
             patcher.start()
             test.addCleanup(patcher.stop)
-        env = mock.patch.dict(os.environ, {"CLIENT_CERT_PASSWORD": P12_PASSWORD})
-        env.start()
-        test.addCleanup(env.stop)
         self.write(self.options_file, {
-            "domain": DOMAIN, "email": EMAIL, "client_cert_password": P12_PASSWORD,
+            "domain": DOMAIN, "email": EMAIL,
             "dns_api_token": DNS_TOKEN, "header_auth_key": HEADER_KEY, "acme_dns_provider": "none",
         })
+        # The bundle passwords, as cert-helpers.sh writes them (the password
+        # and a line break, mode 600).
+        self.cert_dir.mkdir(mode=0o700)
+        for name, password in (("alice", P12_PASSWORD), ("bob.p12", P12_PASSWORD_OTHER)):
+            self.password_file(f"mTLS-client-{name}.p12.password", password)
+        self.password_file("mTLS-client-carol.p12.password.tmp", P12_PASSWORD_TMP)
+
+    def password_file(self, name: str, password: str) -> Path:
+        path = self.cert_dir / name
+        path.write_text(password + "\n")
+        path.chmod(0o600)
+        return path
 
     @staticmethod
     def write(path: Path, data) -> None:
@@ -253,7 +269,7 @@ class Fixture:
             "clients": clients if clients is not None else [],
             "crl_number": 3,
             # Stray secrets that must never be copied.
-            "client_cert_password": P12_PASSWORD,
+            "bundle_password": P12_PASSWORD,
         })
 
     def upstream(self, **fields) -> None:
@@ -270,7 +286,8 @@ class Fixture:
         self.write(self.custom_file, data)
 
     def secrets(self) -> list[str]:
-        return [P12_PASSWORD, DNS_TOKEN, HEADER_KEY, EMAIL, TOKEN, *self.key_contents,
+        return [P12_PASSWORD, P12_PASSWORD_OTHER, P12_PASSWORD_TMP, DNS_TOKEN, HEADER_KEY, EMAIL, TOKEN,
+                *self.key_contents,
                 *(line for text in self.key_contents for line in text.splitlines() if "BEGIN" not in line
                   and "END" not in line and len(line) > 8)]
 
@@ -553,7 +570,9 @@ class PayloadTests(unittest.TestCase):
             self.assertIsNone(integration_status.iso_utc(value))
 
     def test_secret_values_cover_every_password_option(self):
-        """Every option of type password in config.yaml, and the e-mail."""
+        """Every option of type password in config.yaml, the e-mail, and
+        every client's bundle password (3.1.0: no password option any more;
+        the passwords are in their files)."""
         config = CERT_MGR.parents[3] / "config.yaml"
         if not config.is_file():
             self.skipTest("config.yaml not next to the panel (installed copy)")
@@ -563,8 +582,34 @@ class PayloadTests(unittest.TestCase):
             if sep and value.strip() in ("password", "password?", "email", "email?"):
                 password_options.append(key)
         self.assertEqual(sorted(password_options), sorted(integration_status.SECRET_OPTIONS))
+        self.assertNotIn("client_cert_password", password_options)
         self.assertEqual(sorted(integration_status.secret_values()),
-                         sorted([EMAIL, P12_PASSWORD, DNS_TOKEN, HEADER_KEY, P12_PASSWORD]))
+                         sorted([EMAIL, DNS_TOKEN, HEADER_KEY, P12_PASSWORD, P12_PASSWORD_OTHER, P12_PASSWORD_TMP]))
+
+    def test_bundle_passwords_are_redacted(self):
+        """A bundle password in a text of the document (here the public
+        certificate's issuer) is replaced, whatever its file looks like;
+        a link and a folder named like a password file are not read."""
+        self.fx.runtime()
+        self.fx.upstream()
+        self.fx.certificate(subject=f"/O=Issuer {P12_PASSWORD} {P12_PASSWORD_TMP}/CN={P12_PASSWORD_OTHER}")
+        payload = self.build()
+        self.assertEqual(payload["public_certificate"]["issuer"], "Issuer <redacted> <redacted> (<redacted>)")
+        # Only the first line counts (openssl's reading); a file without the
+        # line break and one with blanks around the value are read too.
+        self.fx.password_file("mTLS-client-dave.p12.password", "  first-line-only  \nsecond line")
+        self.fx.password_file("mTLS-client-erin.p12.password", "no-line-break").write_text("no-line-break")
+        target = self.fx.password_file("elsewhere.txt", "never-read-through-a-link")
+        (self.fx.cert_dir / "mTLS-client-frank.p12.password").symlink_to(target)
+        (self.fx.cert_dir / "mTLS-client-gina.p12.password").mkdir()
+        values = integration_status.secret_values()
+        self.assertIn("first-line-only", values)
+        self.assertNotIn("second line", values)
+        self.assertIn("no-line-break", values)
+        self.assertNotIn("never-read-through-a-link", values)
+        # No folder: the options alone.
+        self.assertEqual(sorted(integration_status.secret_values(cert_dir=self.fx.root / "missing")),
+                         sorted([EMAIL, DNS_TOKEN, HEADER_KEY]))
 
 
 class PackagingTests(unittest.TestCase):

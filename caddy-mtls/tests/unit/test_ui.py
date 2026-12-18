@@ -260,10 +260,40 @@ class RenderTests(unittest.TestCase):
                       "          use the old name, for example Advanced SSH &amp; Web Terminal", html)
         self.assertNotIn("in the SSH app", html)
         self.assertIn('class="clients__mirror"', html)
+        # 3.1.0: the bundles' passwords stay in the panel.
+        self.assertIn("Their passwords are not copied: they are only on the cards above.", html)
         for rt in (None, public_cert.Runtime(domain="home.example.org", started_at=self.NOW)):
             with self.subTest(rt=rt):
                 html = self.env.get_template("index.html").render(self._context("ok") | {"rt": rt, "lan_rt": rt})
                 self.assertNotIn("clients__mirror", html)
+
+    def test_client_cards_and_their_passwords(self):
+        """3.1.0: an active client's card has its bundle's password behind a
+        click (a details element, no script needed), a revoked one none; a
+        missing password gives a hint. The copy button stays hidden unless the
+        script finds a working clipboard."""
+        password = "k7m2p-x9q4w-h3n8r-t5v6y"
+        html = self.env.get_template("index.html").render(
+            self._context("ok") | {"bundle_passwords": {"alice": password, "bob": "never-shown"}})
+        alice = html[html.index('<div class="client-card__name">alice</div>'):]
+        alice = alice[: alice.index("</article>")]
+        self.assertRegex(alice, r'<div class="client-card__password">\s*<details class="disclosure">\s*'
+                                r"<summary>Password of the \.p12 bundle</summary>")
+        self.assertIn(f'id="p12-password-1">{password}</code>', alice)
+        self.assertIn('<button class="btn-secondary" type="button" data-copy-from="p12-password-1" hidden>Copy</button>',
+                      alice)
+        bob = html[html.index('<div class="client-card__name">bob</div>'):]
+        self.assertNotIn("client-card__password", bob[: bob.index("</article>")])
+        self.assertNotIn("never-shown", html)
+        html = self.env.get_template("index.html").render(self._context("ok") | {"bundle_passwords": {"alice": None}})
+        self.assertIn("The password of this bundle is not available.", html)
+        self.assertNotIn("<summary>Password of the .p12 bundle</summary>", html)
+        script = html[html.index("</footer>"):]
+        self.assertIn("window.isSecureContext && navigator.clipboard && navigator.clipboard.writeText", script)
+        self.assertIn('querySelectorAll("button[data-copy-from]")', script)
+        css = (STATIC / "app.css").read_text()
+        rule = re.search(r"\.client-card__password-value \{(.*?)\}", css, re.S)[1]
+        self.assertIn("user-select: all;", rule)
 
     def test_card_alone_is_a_fragment(self):
         html = self.env.get_template("_public_cert.html").render(self._context("missing"))

@@ -3,7 +3,7 @@
 # https://contributors.home-assistant.io/apps/reference/configuration/
 
 name: "Caddy mTLS Proxy"
-version: "3.0.1"
+version: "3.1.0"
 slug: "caddy_mtls"
 description: >-
   Caddy reverse proxy with mutual TLS (mTLS) client certificate authentication
@@ -92,7 +92,8 @@ options:
   ca_common_name: "Home Assistant mTLS CA"
   client_names:
     - "user"
-  client_cert_password: "LinumIQ"
+  # (No password option since 3.1.0: every client's .p12 bundle gets a
+  # password of its own, shown in the app's web interface.)
   acme_dns_provider: "none"
   dns_api_token: ""
   log_level: "info"
@@ -123,7 +124,6 @@ schema:
   # dot - the same rule as init-caddy and the certificate manager panel.
   client_names:
     - "match(^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$)"
-  client_cert_password: password
   acme_dns_provider: list(none|cloudflare|route53|hetzner)
   dns_api_token: password?
   log_level: list(trace|debug|info|notice|warning|error|fatal)?

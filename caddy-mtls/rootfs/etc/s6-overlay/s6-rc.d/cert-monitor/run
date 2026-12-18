@@ -8,7 +8,7 @@
 
 # bashio's trace output prints the arguments of its functions - among them
 # the app's whole options with every secret (header_auth_key,
-# dns_api_token, client_cert_password): never more than debug here (2.3.0).
+# dns_api_token): never more than debug here (2.3.0).
 # shellcheck disable=SC2154,SC2034
 if (( __BASHIO_LOG_LEVEL > __BASHIO_LOG_LEVEL_DEBUG )); then
     __BASHIO_LOG_LEVEL="${__BASHIO_LOG_LEVEL_DEBUG}"

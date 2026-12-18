@@ -10,18 +10,37 @@
 # Required globals (env vars):
 #   CERT_DIR
 #   CA_COUNTRY, CA_STATE, CA_LOCALITY, CA_ORGANIZATION, CA_COMMON_NAME
-#   CLIENT_CERT_PASSWORD
 #   DOMAIN          (used as CRL_DOMAIN at issuance time)
 #
 # Validity (days), overridable via env:
 #   CA       : 300 years  (109575 days)
 #   Client   : 300 years  (109575 days)
+#
+# Bundle passwords (since 3.1.0): every client's .p12 bundle has a password
+# of its own, made together with the bundle of every newly issued
+# certificate and kept beside it in CERT_DIR (mode 600): the file
+# mTLS-client-<name>.p12.password holds the password and a line break. The
+# panel shows it on the client's card. It is never copied to /config/certs,
+# never printed or logged, and never on a command line or in an environment
+# variable: openssl reads it from its file (-passout / -passin file:, which
+# take the file's first line).
+#
+# The files of a client <name> in CERT_DIR are mTLS-client-<name> followed
+# by .key, .csr, .crt, .p12, .p12.tmp, .p12.password or .p12.password.tmp.
+# None of these endings ends with another one, so the files of two clients
+# never share a name, also when a name has dots of its own (e.g. "a.p12").
 # ==============================================================================
 
 readonly CA_VALIDITY_DAYS="${CA_VALIDITY_DAYS:-109575}"
 readonly CLIENT_VALIDITY_DAYS="${CLIENT_VALIDITY_DAYS:-109575}"
 readonly CRL_VALIDITY_DAYS="${CRL_VALIDITY_DAYS:-30}"
 readonly OPENSSL_CA_CNF="${OPENSSL_CA_CNF:-/etc/caddy/openssl-ca.cnf}"
+# The ending of a bundle's password file (app.py and integration_status.py
+# use the same).
+readonly BUNDLE_PASSWORD_SUFFIX=".p12.password"
+# The 31 symbols of a bundle password: lowercase letters and digits without
+# i, l, o, 0 and 1 (easy to read and to type on a phone).
+readonly BUNDLE_PASSWORD_SYMBOLS="abcdefghjkmnpqrstuvwxyz23456789"
 
 # ---------------------------------------------------------------------------
 # Logging fallback (works even when bashio is not loaded, e.g. when sourced
@@ -105,7 +124,8 @@ generate_ca() {
 }
 
 ###############################################################################
-# Issue a client certificate via `openssl ca` and export PKCS#12.
+# Issue a client certificate via `openssl ca` and export PKCS#12 with a new
+# password of its own (_ch_new_bundle).
 # Arguments:
 #   $1 - client name (used in CN and filename)
 ###############################################################################
@@ -115,8 +135,14 @@ generate_client_cert() {
     local client_csr="${CERT_DIR}/mTLS-client-${client_name}.csr"
     local client_crt="${CERT_DIR}/mTLS-client-${client_name}.crt"
     local client_p12="${CERT_DIR}/mTLS-client-${client_name}.p12"
+    local client_pass="${CERT_DIR}/mTLS-client-${client_name}${BUNDLE_PASSWORD_SUFFIX}"
 
     init_ca_db
+
+    # A new certificate gets a new bundle with a new password: a previous
+    # bundle and its password go first, so that neither is ever taken for
+    # the new certificate's (also if the issuance below fails).
+    rm -f "${client_p12}" "${client_pass}" "${client_p12}.tmp" "${client_pass}.tmp"
 
     if ! openssl ecparam -name prime256v1 -genkey -noout -out "${client_key}"; then
         _ch_die "Failed to generate client private key for '${client_name}'"
@@ -138,57 +164,139 @@ generate_client_cert() {
         -out "${client_crt}" \
         || _ch_die "Failed to sign client certificate for '${client_name}'"
 
-    if ! _ch_export_p12 "${client_name}" "${client_p12}"; then
+    if ! _ch_new_bundle "${client_name}"; then
         _ch_die "Failed to export PKCS#12 for '${client_name}'"
     fi
 
     rm -f "${client_csr}"
-    chmod 600 "${client_key}" "${client_p12}"
+    chmod 600 "${client_key}" "${client_p12}" "${client_pass}"
     chmod 644 "${client_crt}"
     _ch_log "Client certificate generated at ${client_p12}"
 }
 
 ###############################################################################
+# Write a new bundle password to a file: 20 symbols of
+# BUNDLE_PASSWORD_SYMBOLS from the kernel's random source, in four groups of
+# five joined by hyphens (e.g. k7m2p-x9q4w-h3n8r-t5v6y; the hyphens are part
+# of the password, about 99 bits), and a line break. `tr -dc` keeps the
+# random bytes that are one of the 31 symbols and drops every other byte:
+# each kept byte stands for exactly one symbol, so every symbol is equally
+# likely (no modulo bias). 1024 random bytes keep about 124 symbols; a
+# second or third read only happens in the (astronomically unlikely) case
+# of fewer than 20. The file is created with mode 600 (umask 077 in a
+# subshell). Prints nothing; returns 1 if no password could be written.
+# Arguments:
+#   $1 - the file to write (replaced)
+###############################################################################
+_ch_write_new_password() {
+    local file="$1" pool="" chunk attempt
+    for attempt in 1 2 3; do
+        chunk="$(head -c 1024 /dev/urandom | LC_ALL=C tr -dc "${BUNDLE_PASSWORD_SYMBOLS}")" || return 1
+        pool+="${chunk}"
+        if (( ${#pool} >= 20 )); then
+            break
+        fi
+    done
+    if (( ${#pool} < 20 )); then
+        _ch_log "WARNING: the kernel's random source gave too few usable bytes (${attempt} reads)"
+        return 1
+    fi
+    ( umask 077 && printf '%s-%s-%s-%s\n' "${pool:0:5}" "${pool:5:5}" "${pool:10:5}" "${pool:15:5}" >"${file}" ) \
+        && chmod 600 "${file}"
+}
+
+###############################################################################
+# Does a file hold a usable bundle password? A regular file (not a link)
+# whose first line - what openssl reads from it - has the format that
+# _ch_write_new_password writes; what follows the line break is ignored.
+# Arguments:
+#   $1 - the password file
+###############################################################################
+_ch_password_usable() {
+    local LC_ALL=C file="$1" text
+    [[ -f "${file}" && ! -L "${file}" ]] || return 1
+    # (NUL bytes would be dropped by the command substitution, with a
+    # warning: they become '?', which no password contains.)
+    text="$(head -c 64 "${file}" | tr '\000' '?')" || return 1
+    text="${text%%$'\n'*}"
+    [[ "${text}" =~ ^[${BUNDLE_PASSWORD_SYMBOLS}]{5}(-[${BUNDLE_PASSWORD_SYMBOLS}]{5}){3}$ ]]
+}
+
+###############################################################################
 # Export a client's PKCS#12 bundle (key + certificate + CA certificate),
-# encrypted with CLIENT_CERT_PASSWORD. openssl reads the password from the
-# environment, never from its command line (visible in /proc). `-legacy`
-# (RC2/3DES): older Apple / Android importers need it; OpenSSL 3 opens such
-# a bundle only with `-legacy` as well.
+# encrypted with the password in a file. openssl reads the password from
+# that file (`file:`, the first line), never from its command line (visible
+# in /proc) or the environment. `-legacy` (RC2/3DES): older Apple / Android
+# importers need it; OpenSSL 3 opens such a bundle only with `-legacy` as
+# well. The bundle is created with mode 600.
 # Arguments:
 #   $1 - client name
 #   $2 - output file
+#   $3 - password file
 ###############################################################################
 _ch_export_p12() {
-    local client_name="$1" out="$2"
-    CLIENT_CERT_PASSWORD="${CLIENT_CERT_PASSWORD:-}" openssl pkcs12 -export \
+    local client_name="$1" out="$2" pass_file="$3"
+    ( umask 077 && openssl pkcs12 -export \
         -out "${out}" \
         -inkey "${CERT_DIR}/mTLS-client-${client_name}.key" \
         -in "${CERT_DIR}/mTLS-client-${client_name}.crt" \
         -certfile "${CERT_DIR}/mTLS-CA.crt" \
         -name "${client_name}" \
-        -passout env:CLIENT_CERT_PASSWORD \
-        -legacy
+        -passout "file:${pass_file}" \
+        -legacy )
 }
 
 ###############################################################################
-# Does the client's .p12 bundle exist and open with the current
-# CLIENT_CERT_PASSWORD? (Without `-legacy`, OpenSSL 3 cannot decrypt the
-# RC2-40 certificate bag even with the right password.)
+# Make a new password and export the client's bundle with it from the
+# client's key and certificate (which stay as they are). The password and
+# the bundle are written to temporary files first (*.p12.password.tmp,
+# *.p12.tmp); then the password is put in place, then the bundle (two
+# renames). Interrupted before the first rename, the previous bundle and
+# password (or none) stay; between the two, the new password stands beside
+# a bundle that does not open with it, which the next start exports again
+# with that password (heal_client_bundle). The next start removes the
+# temporary files. So no bundle is left whose password is not in its
+# password file. Returns 1 (and removes the temporary files) on failure.
+# Arguments:
+#   $1 - client name
+###############################################################################
+_ch_new_bundle() {
+    local client_name="$1"
+    local client_p12="${CERT_DIR}/mTLS-client-${client_name}.p12"
+    local client_pass="${CERT_DIR}/mTLS-client-${client_name}${BUNDLE_PASSWORD_SUFFIX}"
+
+    rm -f "${client_p12}.tmp" "${client_pass}.tmp"
+    if _ch_write_new_password "${client_pass}.tmp" \
+            && _ch_export_p12 "${client_name}" "${client_p12}.tmp" "${client_pass}.tmp" >/dev/null 2>&1 \
+            && chmod 600 "${client_p12}.tmp" \
+            && mv -f "${client_pass}.tmp" "${client_pass}" \
+            && mv -f "${client_p12}.tmp" "${client_p12}"; then
+        return 0
+    fi
+    rm -f "${client_p12}.tmp" "${client_pass}.tmp"
+    return 1
+}
+
+###############################################################################
+# Does the client's .p12 bundle exist and open with the password in its
+# password file? (Without `-legacy`, OpenSSL 3 cannot decrypt the RC2-40
+# certificate bag even with the right password.)
 # Arguments:
 #   $1 - client name
 ###############################################################################
 client_p12_opens() {
     local client_p12="${CERT_DIR}/mTLS-client-$1.p12"
+    local client_pass="${CERT_DIR}/mTLS-client-$1${BUNDLE_PASSWORD_SUFFIX}"
     [[ -s "${client_p12}" ]] || return 1
-    CLIENT_CERT_PASSWORD="${CLIENT_CERT_PASSWORD:-}" openssl pkcs12 -legacy -noout \
-        -in "${client_p12}" -passin env:CLIENT_CERT_PASSWORD >/dev/null 2>&1
+    _ch_password_usable "${client_pass}" || return 1
+    openssl pkcs12 -legacy -noout -in "${client_p12}" -passin "file:${client_pass}" >/dev/null 2>&1
 }
 
 ###############################################################################
-# Re-export a client's .p12 bundle from its key and certificate with the
-# current CLIENT_CERT_PASSWORD (replaced atomically, mode 600). Returns 1 and
-# leaves the bundle as it was if the key or certificate is missing or the
-# export fails.
+# Export a client's .p12 bundle again from its key and certificate with the
+# password in its password file (replaced atomically, mode 600). Returns 1
+# and leaves the bundle as it was if the password file is not usable, the
+# key or certificate is missing or the export fails.
 # Arguments:
 #   $1 - client name
 ###############################################################################
@@ -197,16 +305,65 @@ reencrypt_client_p12() {
     local client_key="${CERT_DIR}/mTLS-client-${client_name}.key"
     local client_crt="${CERT_DIR}/mTLS-client-${client_name}.crt"
     local client_p12="${CERT_DIR}/mTLS-client-${client_name}.p12"
+    local client_pass="${CERT_DIR}/mTLS-client-${client_name}${BUNDLE_PASSWORD_SUFFIX}"
     local tmp="${client_p12}.tmp"
 
     [[ -s "${client_key}" && -s "${client_crt}" ]] || return 1
+    _ch_password_usable "${client_pass}" || return 1
     rm -f "${tmp}"
-    if ! _ch_export_p12 "${client_name}" "${tmp}" >/dev/null 2>&1; then
-        rm -f "${tmp}"
+    if _ch_export_p12 "${client_name}" "${tmp}" "${client_pass}" >/dev/null 2>&1 \
+            && chmod 600 "${tmp}" \
+            && mv -f "${tmp}" "${client_p12}"; then
+        return 0
+    fi
+    rm -f "${tmp}"
+    return 1
+}
+
+###############################################################################
+# Make sure an active client's bundle has a password of its own and opens
+# with it (init-caddy, at every start). The key and certificate are never
+# changed; temporary files of an interrupted export are removed first.
+# Prints one word:
+#   ok            the bundle opens with the password in its password file
+#   reexported    it did not (missing, damaged, or the start was interrupted
+#                 while it was replaced): exported again from the key and
+#                 certificate with the stored password
+#   new-password  there was no usable password file (a bundle of 3.0.1 or
+#                 earlier, encrypted with the former option
+#                 client_cert_password, or an interrupted issuance): a new
+#                 password was made and the bundle exported with it
+#   missing       an export was needed, but the key or the certificate is
+#                 missing (nothing changed)
+#   failed        the export failed (nothing changed)
+# Returns 1 for "missing" and "failed", else 0. Never prints a password.
+# Arguments:
+#   $1 - client name
+###############################################################################
+heal_client_bundle() {
+    local client_name="$1"
+    local base="${CERT_DIR}/mTLS-client-${client_name}"
+
+    rm -f "${base}.p12.tmp" "${base}${BUNDLE_PASSWORD_SUFFIX}.tmp"
+    if _ch_password_usable "${base}${BUNDLE_PASSWORD_SUFFIX}" && client_p12_opens "${client_name}"; then
+        printf 'ok\n'
+        return 0
+    fi
+    if [[ ! -s "${base}.key" || ! -s "${base}.crt" ]]; then
+        printf 'missing\n'
         return 1
     fi
-    chmod 600 "${tmp}"
-    mv -f "${tmp}" "${client_p12}"
+    if _ch_password_usable "${base}${BUNDLE_PASSWORD_SUFFIX}"; then
+        if reencrypt_client_p12 "${client_name}"; then
+            printf 'reexported\n'
+            return 0
+        fi
+    elif _ch_new_bundle "${client_name}"; then
+        printf 'new-password\n'
+        return 0
+    fi
+    printf 'failed\n'
+    return 1
 }
 
 ###############################################################################

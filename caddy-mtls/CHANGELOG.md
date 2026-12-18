@@ -5,6 +5,50 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.0] - 2026-12-18
+
+### Changed
+
+- **Every client's `.p12` bundle has a password of its own.** The app makes
+  a new random password with every bundle it issues - at the start for a
+  new name in `client_names`, and with **Add**, **Regenerate** and
+  **Regenerate CA** in the web interface: 20 lowercase letters and digits
+  in four groups of five, joined by hyphens. The web interface shows it on
+  the client's card under **Client certificates** (click **Password of the
+  .p12 bundle**; revoked clients show none). It is kept beside the bundle in
+  the app's private storage (`/data/certs`, part of the app's backups), is
+  not copied to the `certs` folder in `app_configs` and never logged, and
+  the page that shows it is not cached. Before, one password - the option
+  `client_cert_password`, by default the public `LinumIQ` - protected every
+  bundle. DOCS.md, "Bundle passwords", has the details.
+- **What the update does.** At the first start of 3.1.0 every active
+  client's bundle gets a password of its own (one log line per client; the
+  password is not logged). Certificates and keys stay the same: devices
+  that imported a bundle keep working and need nothing. A bundle downloaded
+  before still opens with the old password; for a new device, download the
+  bundle again and use the password on the client's card. With mTLS on, the
+  copies in the `certs` folder are replaced at that start as well.
+- At every start the app checks that each active client's bundle opens with
+  its password and exports a missing or damaged one again from the client's
+  key and certificate with the same password (one log line each).
+- **FastAPI 0.165.2** (was 0.163.2) and **uvicorn 0.55.0** (was 0.54.0), the
+  web interface's framework and server: updated in the repository on
+  2026-12-09, after 3.0.1 was published; 3.1.0 is the first image with them.
+
+| Component | 3.0.1 | 3.1.0 |
+| --- | --- | --- |
+| FastAPI | 0.163.2 | 0.165.2 |
+| uvicorn | 0.54.0 | 0.55.0 |
+
+### Removed
+
+- **The option `client_cert_password`.** A value saved with an earlier
+  version is ignored: the Supervisor no longer passes it to the app and logs
+  a warning when the app starts (`Option 'client_cert_password' does not
+  exist in the schema for Caddy mTLS Proxy (...)`), and the configuration's
+  YAML view shows it until the configuration is saved the next time.
+  Nothing has to be done about it.
+
 ## [3.0.1] - 2026-12-08
 
 The app itself is unchanged.

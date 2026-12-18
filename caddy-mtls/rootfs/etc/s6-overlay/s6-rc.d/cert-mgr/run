@@ -10,12 +10,13 @@
 #
 # This service must inherit the same shell-helper environment as the
 # init-caddy oneshot so it can shell out to the cert-helpers / state.sh
-# library functions and produce identical artefacts.
+# library functions and produce identical artefacts (a client's .p12
+# password is no option: cert-helpers.sh makes one per bundle, in a file).
 # ==============================================================================
 
 # bashio's trace output prints the arguments of its functions - among them
 # the app's whole options with every secret (header_auth_key,
-# dns_api_token, client_cert_password): never more than debug here (2.3.0).
+# dns_api_token): never more than debug here (2.3.0).
 # shellcheck disable=SC2154,SC2034
 if (( __BASHIO_LOG_LEVEL > __BASHIO_LOG_LEVEL_DEBUG )); then
     __BASHIO_LOG_LEVEL="${__BASHIO_LOG_LEVEL_DEBUG}"
@@ -30,7 +31,6 @@ CA_STATE="$(bashio::config 'ca_state')"
 CA_LOCALITY="$(bashio::config 'ca_locality')"
 CA_ORGANIZATION="$(bashio::config 'ca_organization')"
 CA_COMMON_NAME="$(bashio::config 'ca_common_name')"
-CLIENT_CERT_PASSWORD="$(bashio::config 'client_cert_password')"
 LOG_LEVEL="$(bashio::config 'log_level' 'info')"
 
 case "${LOG_LEVEL}" in
@@ -55,8 +55,7 @@ export CADDYFILE="/etc/caddy/Caddyfile"
 export CADDY_ADMIN="127.0.0.1:2019"
 export OPENSSL_CA_CNF="/etc/caddy/openssl-ca.cnf"
 export DOMAIN \
-       CA_COUNTRY CA_STATE CA_LOCALITY CA_ORGANIZATION CA_COMMON_NAME \
-       CLIENT_CERT_PASSWORD
+       CA_COUNTRY CA_STATE CA_LOCALITY CA_ORGANIZATION CA_COMMON_NAME
 
 # uvicorn runs from the panel's virtualenv (pinned, hash-checked
 # dependencies, see requirements.in).

@@ -18,17 +18,23 @@
 #              revoked certificate is rejected at once), revoking without the
 #              CA database's copy or without the .crt (M2), invalid names
 #              (L1), "Regenerate CA" (only active clients re-issued, revoked
-#              ones stay revoked: M3), the .p12 download, the ingress
-#              allow-list (crafted Host header), the host-port log line and no
-#              secrets in the log; the "Public certificate" card (green: Caddy's
-#              internal certificate, served on 443); log hygiene (no access
-#              log, no admin.api / uvicorn lines for health probes and panel
-#              requests, no "not formatted" warning, no openssl dump).
+#              ones stay revoked: M3), the .p12 download, the bundle passwords
+#              (3.1.0: a file of its own per bundle, 600, a new one with every
+#              certificate; the bundle opens with it and not with the former
+#              default; the dashboard shows it, not cached; never logged), the
+#              ingress allow-list (crafted Host header), the host-port log
+#              line and no secrets in the log; the "Public certificate" card
+#              (green: Caddy's internal certificate, served on 443); log
+#              hygiene (no access log, no admin.api / uvicorn lines for health
+#              probes and panel requests, no "not formatted" warning, no
+#              openssl dump).
 #   restart    two restarts as Supervisor does them (a new container with the
 #              previous /data): new and invalid names in client_names (issued
-#              resp. skipped at every start, revoked names skipped: M5, L1), a
-#              changed client_cert_password (existing .p12 bundles re-encrypted
-#              once, also in the /config mirror: M7).
+#              resp. skipped at every start, revoked names skipped: M5, L1),
+#              bundles as 3.0.1 left them (one shared password, no password
+#              files: each gets a password of its own once, also in the
+#              /config mirror, key and certificate unchanged; temporary files
+#              of an interrupted export removed).
 #   no-mtls    mtls_enabled: false renders and validates (public domain);
 #              upstream_port unset: Home Assistant Core's port from the
 #              (seeded) Supervisor info; log_level debug turns the access logs
@@ -120,7 +126,12 @@ WORK="$(mktemp -d)"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ACME_SINKHOLE="http://127.0.0.1:9/directory"
 INGRESS_PREFIX="/api/hassio_ingress/smoke-token"
+# The one password of the former option client_cert_password (3.0.1 and
+# earlier) that the restart case's bundles start with.
 P12_PASSWORD="smoke-p12-$$-${RANDOM}${RANDOM}"
+# A bundle's own password (3.1.0): 20 of these 31 symbols in four groups of
+# five, joined by hyphens.
+P12_PASSWORD_RE='^[abcdefghjkmnpqrstuvwxyz23456789]{5}(-[abcdefghjkmnpqrstuvwxyz23456789]{5}){3}$'
 CF_TOKEN="smokeCloudflareToken0123456789abcdef-${RANDOM}"
 HZ_TOKEN="smoke-hetzner-token-$$-${RANDOM}${RANDOM}"
 R53_KEY_ID="AKIASMOKETEST${RANDOM}"
@@ -291,13 +302,12 @@ show_log_on_failure() {
 }
 # options <domain> <mtls_enabled> <provider> <token> [<upstream_host> [<upstream_port>]]
 # (upstream default 127.0.0.1:8123; an empty port leaves upstream_port unset;
-# client_names, client_cert_password, log_level, access_log and
-# forwarded_headers from OPT_CLIENT_NAMES / OPT_PASSWORD / OPT_LOG_LEVEL /
-# OPT_ACCESS_LOG / OPT_FORWARDED; header_auth_name from OPT_HEADER_NAME and
-# header_auth_key from the FILE OPT_HEADER_KEY_FILE (exactly its bytes; the
-# key never goes on a command line), each left out when empty)
+# client_names, log_level, access_log and forwarded_headers from
+# OPT_CLIENT_NAMES / OPT_LOG_LEVEL / OPT_ACCESS_LOG / OPT_FORWARDED;
+# header_auth_name from OPT_HEADER_NAME and header_auth_key from the FILE
+# OPT_HEADER_KEY_FILE (exactly its bytes; the key never goes on a command
+# line), each left out when empty)
 OPT_CLIENT_NAMES='["alice", "bob"]'
-OPT_PASSWORD="${P12_PASSWORD}"
 OPT_LOG_LEVEL=info
 OPT_ACCESS_LOG=false
 OPT_FORWARDED=auto
@@ -306,7 +316,7 @@ OPT_HEADER_KEY_FILE=""
 options() {
     jq -n --arg domain "$1" --argjson mtls "$2" --arg provider "$3" --arg token "$4" \
         --arg uhost "${5:-127.0.0.1}" --arg uport "${6-8123}" \
-        --arg pass "${OPT_PASSWORD}" --argjson names "${OPT_CLIENT_NAMES}" \
+        --argjson names "${OPT_CLIENT_NAMES}" \
         --arg level "${OPT_LOG_LEVEL}" --argjson access "${OPT_ACCESS_LOG}" \
         --arg forwarded "${OPT_FORWARDED}" --arg hname "${OPT_HEADER_NAME}" \
         --rawfile hkey "${OPT_HEADER_KEY_FILE:-/dev/null}" '{
@@ -314,7 +324,7 @@ options() {
         upstream_host: $uhost, mtls_enabled: $mtls,
         ca_country: "AT", ca_state: "Styria", ca_locality: "Graz",
         ca_organization: "LinumIQ", ca_common_name: "Caddy mTLS smoke CA",
-        client_names: $names, client_cert_password: $pass,
+        client_names: $names,
         acme_dns_provider: $provider, dns_api_token: $token,
         log_level: $level, access_log: $access, forwarded_headers: $forwarded,
         cert_expiry_warn_days: [30, 14, 7, 1], cert_check_interval_hours: 6}
@@ -404,15 +414,64 @@ check "main: HEALTHCHECK (exec form) passes" healthcheck_passes
 # --- CA + seeded clients --------------------------------------------------------
 check "main: CA key 600, CA cert 644" \
     eval 'file_mode_is /data/certs/mTLS-CA.key 600 && file_mode_is /data/certs/mTLS-CA.crt 644'
+# --- bundle passwords (3.1.0) -------------------------------------------------------
+# One password per bundle, in /data/certs/mTLS-client-<name>.p12.password
+# (P12_PASSWORD_RE and a line break: 24 bytes), mode 600. openssl reads it
+# from its file (-passin file:): no password goes on a command line here
+# either.
+# p12_serial <.p12 in the container> <password file in the container>: the
+# serial of the client certificate in the bundle (uppercase hex), empty if
+# the bundle does not open with that password.
+p12_serial() {
+    cexec sh -c 'openssl pkcs12 -legacy -in "$0" -passin "file:$1" -nokeys -clcerts 2>/dev/null |
+        openssl x509 -noout -serial 2>/dev/null | sed "s/^serial=//" | tr a-f A-F' "$1" "$2" 2>/dev/null || true
+}
+# bundle_ok <client>: the password file has the format (600, 24 bytes), the
+# bundle holds the client's current certificate and opens with that
+# password - and not with LinumIQ, the former option's default.
+bundle_ok() {
+    local pass="/data/certs/mTLS-client-$1.p12.password" serial
+    serial="$(crt_serial "/data/certs/mTLS-client-$1.crt")"
+    cexec sh -c 'printf "LinumIQ\n" >/tmp/linumiq.pass' &&
+        [[ -n "${serial}" ]] &&
+        test "$(cexec stat -c '%a %s' "${pass}" 2>/dev/null)" == "600 24" &&
+        cexec grep -E "${P12_PASSWORD_RE}" "${pass}" >/dev/null &&
+        test "$(p12_serial "/data/certs/mTLS-client-$1.p12" "${pass}")" == "${serial}" &&
+        test -z "$(p12_serial "/data/certs/mTLS-client-$1.p12" /tmp/linumiq.pass)"
+}
+# password_on_card <client>: the dashboard shows the client's password once,
+# as the content of a <code> element (its card's disclosure). The password
+# is read into a variable: on no command line.
+password_on_card() {
+    local html pw rest
+    html="$(dashboard /)" && pw="$(cexec cat "/data/certs/mTLS-client-$1.p12.password")" || return 1
+    [[ -n "${pw}" && "${html}" == *">${pw}</code>"* ]] || return 1
+    rest="${html//"${pw}"/}"
+    (( ${#html} - ${#rest} == ${#pw} ))
+}
+# collect_passwords: append the passwords of the bundles in /data/certs to
+# ${WORK}/p12-passwords (the patterns of the log check at the end of main,
+# which also counts them).
+collect_passwords() {
+    cexec sh -c 'cat /data/certs/mTLS-client-*.p12.password' >>"${WORK}/p12-passwords" 2>/dev/null || true
+}
+# files_differ <file> <file> (in the container): both exist and differ (cmp
+# exits 1; 2 when a file is missing).
+files_differ() { [[ "$(cexec sh -c 'cmp -s "$0" "$1"; echo "$?"' "$1" "$2" 2>/dev/null)" == 1 ]]; }
 for c in alice bob; do
     check "main: client ${c}: key 600, p12 600, crt 644" \
         eval "file_mode_is /data/certs/mTLS-client-${c}.key 600 && file_mode_is /data/certs/mTLS-client-${c}.p12 600 && file_mode_is /data/certs/mTLS-client-${c}.crt 644"
+    check "main: client ${c}: a password of its own (600, the format), the bundle opens with it, not with LinumIQ" \
+        bundle_ok "${c}"
     check "main: client ${c}: active/mTLS-client-${c}.pem present (644)" \
         file_mode_is "/data/certs/active/mTLS-client-${c}.pem" 644
     check "main: client ${c}: state.json serial = certificate serial, status active" \
         test "$(state ".clients[] | select(.name == \"${c}\") | \"\(.serial) \(.status)\"")" \
         == "$(crt_serial "/data/certs/mTLS-client-${c}.crt") active"
 done
+check "main: alice's and bob's passwords differ" \
+    files_differ /data/certs/mTLS-client-alice.p12.password /data/certs/mTLS-client-bob.p12.password
+collect_passwords
 check "main: state.json 600, CA fingerprint matches the CA file" eval '
     file_mode_is /data/state.json 600 &&
     test "$(state .ca.fingerprint_sha256)" == "$(cexec openssl x509 -in /data/certs/mTLS-CA.crt -noout -fingerprint -sha256 | sed "s/^.*Fingerprint=//")"'
@@ -482,6 +541,9 @@ check "fwd: card 'Home Assistant connection' unreachable (502 explained)" eval '
 # --- panel --------------------------------------------------------------------
 check "main: dashboard HTML lists the seeded clients" \
     eval 'html="$(dashboard /)" && [[ "${html}" == *"Caddy mTLS"* && "${html}" == *alice* && "${html}" == *bob* ]]'
+check "main: the dashboard shows alice's and bob's passwords (each once), answered with Cache-Control: no-store" eval '
+    password_on_card alice && password_on_card bob &&
+    cexec curl -fsS -D - -o /dev/null http://127.0.0.1:8099/ | tr -d "\r" | grep -ix "cache-control: no-store" >/dev/null'
 # The Revoke button's confirm() reads the client name from a data attribute
 # (HTML-escaped); the name is never interpolated into the inline script (L1).
 confirm_uses_data_attribute() {
@@ -562,6 +624,8 @@ check "main: carol active in state.json, active/mTLS-client-carol.pem present" e
     test "$(state ".clients[] | select(.name == \"carol\") | .status")" == active &&
     file_mode_is /data/certs/active/mTLS-client-carol.pem 644 &&
     file_mode_is /data/certs/mTLS-client-carol.p12 600'
+check "main: carol (added in the panel): a password of her own, the bundle opens with it, shown on her card" eval '
+    bundle_ok carol && password_on_card carol'
 check "main: CRL regenerated after the add (number ${crl_before} -> higher)" \
     test "$(state .crl_number)" -gt "${crl_before}"
 check "main: Caddy reloaded: carol's new certificate accepted" \
@@ -584,11 +648,11 @@ check "main: carol's .p12 download = the file on disk" eval '
 p12_opens() { # p12_opens legacy|default
     local legacy=()
     [[ "$1" == legacy ]] && legacy=(-legacy)
-    "${DOCKER}" exec -e P12PASS="${P12_PASSWORD}" "${CTR}" openssl pkcs12 "${legacy[@]+"${legacy[@]}"}" \
-        -in /tmp/carol.p12 -passin env:P12PASS -nokeys -clcerts 2>/dev/null \
+    cexec openssl pkcs12 "${legacy[@]+"${legacy[@]}"}" -in /tmp/carol.p12 \
+        -passin file:/data/certs/mTLS-client-carol.p12.password -nokeys -clcerts 2>/dev/null \
         | grep -F "subject=" | grep -F "CN=carol" >/dev/null
 }
-check "main: .p12 opens with the password (openssl pkcs12 -legacy)" p12_opens legacy
+check "main: the downloaded .p12 opens with carol's password (openssl pkcs12 -legacy)" p12_opens legacy
 # Recorded, not asserted: the bundle uses RC2/3DES (-legacy export, for older
 # Apple/Android importers), which OpenSSL 3 reads only with the legacy provider.
 if p12_opens default; then log "note: the .p12 also opens without -legacy"; else log "note: the .p12 needs 'openssl pkcs12 -legacy' to open (RC2-40 certificate bag)"; fi
@@ -624,6 +688,7 @@ check "main: alice still accepted after bob's revocation" \
 # --- regenerate a client -----------------------------------------------------------
 cexec cp /data/certs/mTLS-client-alice.crt /tmp/alice-old.crt
 cexec cp /data/certs/mTLS-client-alice.key /tmp/alice-old.key
+cexec cp /data/certs/mTLS-client-alice.p12.password /tmp/alice-old.p12.password || true
 alice_old="$(crt_serial /tmp/alice-old.crt)"
 check "main: POST /api/clients/alice/regenerate -> 303" \
     test "$(panel_post /api/clients/alice/regenerate)" == "303 http://127.0.0.1:8099${INGRESS_PREFIX}/?ok=Client+%27alice%27+regenerated."
@@ -637,13 +702,10 @@ check "main: active/mTLS-client-alice.pem = the new certificate" \
 check "main: Caddy reloaded: alice's old certificate refused" mtls_is 000 /tmp/alice-old.crt /tmp/alice-old.key
 check "main: Caddy reloaded: alice's new certificate accepted" \
     mtls_is 502 /data/certs/mTLS-client-alice.crt /data/certs/mTLS-client-alice.key
+check "main: Regenerate made alice a new password: the new bundle opens with it, not with the old one" eval '
+    bundle_ok alice && files_differ /tmp/alice-old.p12.password /data/certs/mTLS-client-alice.p12.password &&
+    test -z "$(p12_serial /data/certs/mTLS-client-alice.p12 /tmp/alice-old.p12.password)"'
 
-# p12_serial <.p12 in the container> <password>: serial of the client
-# certificate in the bundle (uppercase hex), empty if it does not open.
-p12_serial() {
-    "${DOCKER}" exec -e P12PASS="$2" "${CTR}" sh -c 'openssl pkcs12 -legacy -in "$0" -passin env:P12PASS -nokeys -clcerts 2>/dev/null |
-        openssl x509 -noout -serial 2>/dev/null | sed "s/^serial=//" | tr a-f A-F' "$1" 2>/dev/null || true
-}
 ok_url() { printf '303 http://127.0.0.1:8099%s/?ok=%s' "${INGRESS_PREFIX}" "$1"; }
 
 # --- revoke without the CA database's copy / without the .crt (review M2) ---------
@@ -690,6 +752,10 @@ alice_ca1="$(crt_serial /data/certs/mTLS-client-alice.crt)"
 carol_ca1="$(crt_serial /data/certs/mTLS-client-carol.crt)"
 cexec cp /data/certs/mTLS-client-alice.crt /tmp/alice-ca1.crt
 cexec cp /data/certs/mTLS-client-alice.key /tmp/alice-ca1.key
+cexec cp /data/certs/mTLS-client-carol.p12.password /tmp/carol-ca1.p12.password || true
+# (the passwords of alice, revoked bob - his files stay until the CA is
+# regenerated - carol, erin and frank)
+collect_passwords
 # shellcheck disable=SC2016
 REVOKED_FILTER='[.clients[] | select(.status != "active") | "\(.name) \(.status) \(.serial) \(.revocation_reason)"] | join(",")'
 revoked_before="$(state "${REVOKED_FILTER}")"
@@ -724,8 +790,10 @@ check "M3: active/ = alice and carol (the new certificates)" eval '
 check "M3: Caddy reloaded: alice's new certificate accepted" \
     mtls_is 502 /data/certs/mTLS-client-alice.crt /data/certs/mTLS-client-alice.key
 check "M3: alice's certificate of the old CA refused" mtls_is 000 /tmp/alice-ca1.crt /tmp/alice-ca1.key
-check "M3: carol's new .p12 holds her new certificate" eval '
-    [[ -n "${carol_ca2}" ]] && test "$(p12_serial /data/certs/mTLS-client-carol.p12 "${P12_PASSWORD}")" == "${carol_ca2}"'
+check "M3: carol's new .p12 holds her new certificate, with a new password (alice's too)" eval '
+    [[ -n "${carol_ca2}" ]] && bundle_ok carol && bundle_ok alice &&
+    test "$(p12_serial /data/certs/mTLS-client-carol.p12 /data/certs/mTLS-client-carol.p12.password)" == "${carol_ca2}" &&
+    files_differ /tmp/carol-ca1.p12.password /data/certs/mTLS-client-carol.p12.password'
 
 # --- ingress allow-list -------------------------------------------------------------
 # A second panel instance with the image's own default list - the container's
@@ -775,7 +843,11 @@ check "panel: no /openapi.json (FastAPI schema) -> 404" \
 
 # --- logs ---------------------------------------------------------------------------
 check "main: cert-monitor started" logs_contain "cert-monitor starting"
-check "main: client_cert_password not in the log" logs_lack_secret "${P12_PASS_FILE}"
+collect_passwords
+# alice 3 (start, Regenerate, Regenerate CA), bob 1, carol 2, erin 1, frank 1.
+check "main: every certificate got a password of its own (8 different), none of them in the log" eval '
+    test "$(sort -u "${WORK}/p12-passwords" | grep -cE "${P12_PASSWORD_RE}")" == 8 &&
+    logs_lack_secret "${WORK}/p12-passwords"'
 check "main: no 'permission denied' / Traceback in the log" \
     eval 'logs_lack "ermission denied" && logs_lack "Traceback"'
 # Log hygiene (owner's log 2026-10-28: 701 access-log lines, one admin.api and
@@ -799,19 +871,40 @@ check "log: proxy errors still logged without the access log (http.log.error aft
     logs_contain "http.log.error"
 check "log: certificate events still in the app log (tls.obtain)" \
     logs_contain "certificate obtained successfully"
+# For the restart below (1b): the bundles of alice and carol as 3.0.1 left
+# them - encrypted with the one password of the former option
+# client_cert_password (P12_PASSWORD; openssl reads it from stdin: on no
+# command line), without password files - and the temporary files of an
+# export that was interrupted (of revoked bob: only the start's sweep
+# removes those).
+as_3_0_1() { # as_3_0_1 <client>
+    "${DOCKER}" exec -i "${CTR}" sh -c 'cd /data/certs && umask 077 &&
+        openssl pkcs12 -export -legacy -out "mTLS-client-$0.p12" -inkey "mTLS-client-$0.key" \
+            -in "mTLS-client-$0.crt" -certfile mTLS-CA.crt -name "$0" -passout stdin &&
+        rm "mTLS-client-$0.p12.password"' "$1" <"${P12_PASS_FILE}" >/dev/null 2>&1
+}
+check "restart (setup): alice's and carol's bundles as 3.0.1 left them, stale temporary files of bob" eval '
+    as_3_0_1 alice && as_3_0_1 carol &&
+    cexec sh -c "printf x >/data/certs/mTLS-client-bob.p12.tmp && printf y >/data/certs/mTLS-client-bob.p12.password.tmp" &&
+    "${DOCKER}" exec -i "${CTR}" sh -c "umask 077 && cat >/tmp/p12-301.pass" <"${P12_PASS_FILE}" &&
+    test "$(p12_serial /data/certs/mTLS-client-alice.p12 /tmp/p12-301.pass)" == "${alice_ca2}" &&
+    test "$(p12_serial /data/certs/mTLS-client-carol.p12 /tmp/p12-301.pass)" == "${carol_ca2}" &&
+    file_absent /data/certs/mTLS-client-alice.p12.password && file_absent /data/certs/mTLS-client-carol.p12.password'
+# The keys and certificates of alice and carol: the restart leaves them as
+# they are.
+CLIENT_FILES='cd /data/certs && sha256sum mTLS-client-alice.key mTLS-client-alice.crt mTLS-client-carol.key mTLS-client-carol.crt'
+# shellcheck disable=SC2034 # used in an eval'd check
+keys_before="$(cexec sh -c "${CLIENT_FILES}" 2>/dev/null || true)"
 check "main: clean docker stop (< 10 s, exit 0, no s6 warnings)" stop_cleanly
 show_log_on_failure "${before}"
 
 # ==============================================================================
-# 1b. restart: client_names at every start (M5, L1), new client_cert_password (M7)
+# 1b. restart: client_names at every start (M5, L1), bundles of 3.0.1 (3.1.0)
 # ==============================================================================
 # As Supervisor restarts an app: a new container with the previous /data.
-P12_PASSWORD_NEW="smoke-p12-new-$$-${RANDOM}${RANDOM}"
-P12_NEW_PASS_FILE="$(secret_file p12-pass-new "${P12_PASSWORD_NEW}")"
-OPT_PASSWORD="${P12_PASSWORD_NEW}"
 OPT_CLIENT_NAMES='["alice", "bob", "dave-phone", "bad name!", "..", ".hidden", "erin"]'
 "${DOCKER}" cp "${CTR}:/data" - >"${WORK}/data-main.tar"
-log "restart: new container with main's /data (client_names + dave-phone and invalid names, new client_cert_password)"
+log "restart: new container with main's /data (client_names + dave-phone and invalid names, bundles of 3.0.1)"
 before=${FAIL_COUNT}
 # /config/certs as a 2.2.0 left it: the bundle of bob (revoked since), and a
 # file of the user's own.
@@ -852,30 +945,39 @@ if wait_for "${BOOT_TIMEOUT}" booted; then
         test "$(state '[.clients[].name] | join(",")')" == "alice,bob,carol,erin,frank,dave-phone"
     check "M5: alice and carol unchanged (same serials)" \
         test "$(state '[.clients[] | select(.name == "alice" or .name == "carol") | .serial] | join(",")')" == "${alice_ca2},${carol_ca2}"
-    check "M7: log: the bundles of alice and carol re-encrypted (one line each), no other" eval '
-        test "$("${DOCKER}" logs "${CTR}" 2>&1 | grep -c "Re-encrypted the .p12 bundle of client")" == 2 &&
-        logs_contain "Re-encrypted the .p12 bundle of client '"'"'alice'"'"' with the current client_cert_password." &&
-        logs_contain "Re-encrypted the .p12 bundle of client '"'"'carol'"'"' with the current client_cert_password."'
-    for c in alice carol; do
-        check "M7: ${c}'s .p12 opens with the new password (her current certificate), not with the old one" eval '
-            serial="$(crt_serial "/data/certs/mTLS-client-${c}.crt")" && [[ -n "${serial}" ]] &&
-            test "$(p12_serial "/data/certs/mTLS-client-${c}.p12" "${P12_PASSWORD_NEW}")" == "${serial}" &&
-            test -z "$(p12_serial "/data/certs/mTLS-client-${c}.p12" "${P12_PASSWORD}")"'
+    check "passwords: log: alice's and carol's bundles got a password of their own (one line each), no other export" eval '
+        test "$("${DOCKER}" logs "${CTR}" 2>&1 | grep -c "now has a password of its own")" == 2 &&
+        logs_contain "The .p12 bundle of client '"'"'alice'"'"' now has a password of its own: " &&
+        logs_contain "The .p12 bundle of client '"'"'carol'"'"' now has a password of its own: " &&
+        logs_lack "Exported the .p12 bundle of client" && logs_lack "could not be exported again"'
+    for c in alice carol dave-phone; do
+        check "passwords: ${c}: a password of its own, the bundle opens with it (the current certificate), shown on the card" \
+            eval 'bundle_ok "${c}" && password_on_card "${c}"'
     done
-    check "M7: dave-phone's new .p12 opens with the new password" eval '
-        serial="$(crt_serial /data/certs/mTLS-client-dave-phone.crt)" && [[ -n "${serial}" ]] &&
-        test "$(p12_serial /data/certs/mTLS-client-dave-phone.p12 "${P12_PASSWORD_NEW}")" == "${serial}"'
-    check "M7: re-encrypted bundles: mode 600, no temporary file left" eval '
+    check "passwords: alice's and carol's bundles no longer open with the shared password of 3.0.1" eval '
+        "${DOCKER}" exec -i "${CTR}" sh -c "umask 077 && cat >/tmp/p12-301.pass" <"${P12_PASS_FILE}" &&
+        test -z "$(p12_serial /data/certs/mTLS-client-alice.p12 /tmp/p12-301.pass)" &&
+        test -z "$(p12_serial /data/certs/mTLS-client-carol.p12 /tmp/p12-301.pass)"'
+    check "passwords: three different passwords (alice, carol, dave-phone)" \
+        test "$(cexec sh -c 'cat /data/certs/mTLS-client-*.p12.password' 2>/dev/null | sort -u | grep -cE "${P12_PASSWORD_RE}")" == 3
+    check "passwords: the keys and certificates of alice and carol unchanged" eval '
+        [[ -n "${keys_before}" ]] && test "$(cexec sh -c "${CLIENT_FILES}" 2>/dev/null)" == "${keys_before}"'
+    check "passwords: the new bundles 600, no temporary file left (also not revoked bob's)" eval '
         file_mode_is /data/certs/mTLS-client-alice.p12 600 && file_mode_is /data/certs/mTLS-client-carol.p12 600 &&
         ! cexec ls /data/certs | grep -F ".tmp" >/dev/null'
-    check "M7: /config/certs mirror = the re-encrypted bundles (and dave-phone's)" eval '
+    check "passwords: /config/certs mirror = the new bundles (and dave-phone's), no password file there" eval '
         cexec cmp -s /config/certs/mTLS-client-alice.p12 /data/certs/mTLS-client-alice.p12 &&
         cexec cmp -s /config/certs/mTLS-client-carol.p12 /data/certs/mTLS-client-carol.p12 &&
-        cexec cmp -s /config/certs/mTLS-client-dave-phone.p12 /data/certs/mTLS-client-dave-phone.p12'
-    check "restart: the old client_cert_password not in the log" logs_lack_secret "${P12_PASS_FILE}"
-    check "restart: the new client_cert_password not in the log" logs_lack_secret "${P12_NEW_PASS_FILE}"
-    # For the second restart: the bundles and serials must stay as they are.
-    bundles_before="$(cexec sh -c 'sha256sum /data/certs/*.p12' 2>/dev/null)"
+        cexec cmp -s /config/certs/mTLS-client-dave-phone.p12 /data/certs/mTLS-client-dave-phone.p12 &&
+        ! cexec ls /config/certs | grep -F "password" >/dev/null'
+    check "restart: the shared password of 3.0.1 not in the log" logs_lack_secret "${P12_PASS_FILE}"
+    check "restart: no bundle password in the log" eval '
+        cexec sh -c "cat /data/certs/mTLS-client-*.p12.password" >"${WORK}/restart-passwords" &&
+        test "$(grep -cE "${P12_PASSWORD_RE}" "${WORK}/restart-passwords")" == 3 &&
+        logs_lack_secret "${WORK}/restart-passwords"'
+    # For the second restart: the bundles, their passwords and the serials
+    # must stay as they are.
+    bundles_before="$(cexec sh -c 'sha256sum /data/certs/*.p12 /data/certs/*.p12.password' 2>/dev/null)"
     serials_before="$(state '[.clients[] | "\(.name)=\(.serial)"] | join(",")')"
     check "restart: clean docker stop (< 10 s, exit 0, no s6 warnings)" stop_cleanly
 else
@@ -890,20 +992,20 @@ before=${FAIL_COUNT}
 boot restart2 "$(options "${DOMAIN}" true none "")" "${WORK}/data-restart.tar"
 if wait_for "${BOOT_TIMEOUT}" booted; then
     pass "restart2: app booted"
-    check "M7: second restart re-encrypts nothing" logs_lack "Re-encrypted the .p12 bundle"
+    check "passwords: the second restart exports no bundle" eval '
+        logs_lack "now has a password of its own" && logs_lack "Exported the .p12 bundle of client"'
     check "M5: second restart issues nothing" logs_lack "client_names: issuing"
     unchanged_since_restart() {
         [[ -n "${bundles_before:-}" && -n "${serials_before:-}" ]] &&
-            test "$(cexec sh -c 'sha256sum /data/certs/*.p12' 2>/dev/null)" == "${bundles_before}" &&
+            test "$(cexec sh -c 'sha256sum /data/certs/*.p12 /data/certs/*.p12.password' 2>/dev/null)" == "${bundles_before}" &&
             test "$(state '[.clients[] | "\(.name)=\(.serial)"] | join(",")')" == "${serials_before}"
     }
-    check "restart2: bundles and serials unchanged" unchanged_since_restart
+    check "restart2: bundles, their passwords and serials unchanged" unchanged_since_restart
     check "restart2: clean docker stop (< 10 s, exit 0, no s6 warnings)" stop_cleanly
 else
     fail "restart2: app booted"
 fi
 show_log_on_failure "${before}"
-OPT_PASSWORD="${P12_PASSWORD}"
 OPT_CLIENT_NAMES='["alice", "bob"]'
 fi
 
@@ -1147,10 +1249,12 @@ if wait_for "${BOOT_TIMEOUT}" booted; then
          and .public_certificate == {"state": "missing", "not_after": null, "issuer": null} and .problem == true
          and ([.messages[] | select(startswith("No public certificate for home.example.com"))] | length) == 1
          and .clients.active == 2 and .clients.revoked == 0 and (.ca.not_after | test("[+]00:00$"))'
-    check "integration: the document carries no secret (client password, e-mail, token)" eval '
+    check "integration: the document carries no secret (the bundle passwords of alice and bob, e-mail, token)" eval '
         cexec sh -c "curl -fsS -H @/tmp/int-auth http://127.0.0.1:8097/integration/v1/status" >"${WORK}/status.json" &&
         test -s "${WORK}/status.json" &&
-        printf "%s\n%s\n" "${P12_PASSWORD}" "smoke@example.com" >"${WORK}/status-secrets" &&
+        cexec sh -c "cat /data/certs/mTLS-client-*.p12.password" >"${WORK}/status-secrets" &&
+        test "$(grep -cE "${P12_PASSWORD_RE}" "${WORK}/status-secrets")" == 2 &&
+        printf "%s\n" "smoke@example.com" >>"${WORK}/status-secrets" &&
         cat "${WORK}/integration_token" >>"${WORK}/status-secrets" &&
         ! grep -F -f "${WORK}/status-secrets" "${WORK}/status.json" >/dev/null'
     # Success, simulated: a certificate in Caddy's storage, as Caddy stores
@@ -2170,7 +2274,7 @@ for level in debug trace; do
             logs_contain "adjusted config" && logs_contain "{file./etc/caddy/header-auth.key}"'
         if [[ "${level}" == trace ]]; then
             check "auth-trace: bashio's trace output is off (it would print the options with every secret)" eval '
-                logs_lack "bashio::jq" && logs_lack "bashio::config" && logs_lack "client_cert_password"'
+                logs_lack "bashio::jq" && logs_lack "bashio::config" && logs_lack "dns_api_token"'
         fi
         secrecy_checks "auth-${level}"
         check "auth-${level}: clean docker stop (< 10 s, exit 0, no s6 warnings)" stop_cleanly

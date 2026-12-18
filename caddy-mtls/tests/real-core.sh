@@ -188,15 +188,21 @@ check "core: HTTP config in storage, no reverse proxy (Core's default)" eval '
 ADDON_ENV=(-e CADDY_MTLS_UPSTREAM_CONTROL_SECONDS=2 -e CADDY_MTLS_UPSTREAM_TEST_SECONDS=5)
 # boot_addon <name> <image> <forwarded_headers> [<data.tar>]
 boot_addon() {
-    local name="${P}-$1" image="$2" fwd="$3" dir="${WORK}/$1"
+    local name="${P}-$1" image="$2" fwd="$3" dir="${WORK}/$1" legacy=""
     ADDON="${name}"
     mkdir -p "${dir}/data" "${dir}/tmp/.bashio"
-    jq -n --arg fwd "${fwd}" --rawfile key "${ADDON_KEY_FILE:-/dev/null}" '{domain: "caddy-mtls-core.localhost", email: "test@example.com",
+    # The option client_cert_password exists up to 3.0.x only: the 2.1.x
+    # image gets it, as its Supervisor would write it.
+    if [[ -n "${OLD_IMAGE}" && "${image}" == "${OLD_IMAGE}" ]]; then
+        legacy=real-core-test
+    fi
+    jq -n --arg fwd "${fwd}" --arg legacy "${legacy}" --rawfile key "${ADDON_KEY_FILE:-/dev/null}" '{domain: "caddy-mtls-core.localhost", email: "test@example.com",
         upstream_host: "homeassistant", upstream_port: 8123, mtls_enabled: true,
         ca_country: "AT", ca_state: "Styria", ca_locality: "Graz", ca_organization: "LinumIQ",
-        ca_common_name: "Real Core test CA", client_names: ["alice"], client_cert_password: "real-core-test",
+        ca_common_name: "Real Core test CA", client_names: ["alice"],
         acme_dns_provider: "none", dns_api_token: "", log_level: "info", access_log: false,
         forwarded_headers: $fwd, cert_expiry_warn_days: [30, 14, 7, 1], cert_check_interval_hours: 6}
+        + (if $legacy == "" then {} else {client_cert_password: $legacy} end)
         + (if $key == "" then {} else {header_auth_key: $key} end)' \
         >"${dir}/data/options.json"
     cp "${dir}/data/options.json" "${dir}/tmp/.bashio/addons.self.options.config.cache"

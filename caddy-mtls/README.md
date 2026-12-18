@@ -17,6 +17,7 @@ A Home Assistant app that provides a Caddy reverse proxy with mutual TLS (mTLS) 
 - 🧩 **Custom Caddyfile snippets** (for experts) - global options, extra directives for the public and the local-network site, extra sites (`import mtls` for the app's certificate check); checked at every start, and dropped as a whole if Caddy or the app's integrity check rejects them
 - 🌐 **DNS Challenge Support** - Cloudflare, Route53, and Hetzner for when port 80 is unavailable
 - 👥 **Multiple Users** - Generate individual certificates for each user/device
+- 🔏 **A password per certificate** (since 3.1.0) - every certificate bundle (`.p12`) has a random password of its own, shown on the client's card in the web interface
 - 🏠 **Home Assistant Native** - Full integration with HA app system
 - 🧭 **Companion integration** (optional, since 3.0.0) - the integration **Caddy mTLS Proxy** installs the app and shows its state in Home Assistant, read from a status endpoint that only Home Assistant can reach (with a token) and that carries no secret
 
@@ -60,7 +61,8 @@ Settings > Apps > App store, menu Repositories, add
 
 Then, either way:
 
-- **Download** client certificates from the app's web interface
+- **Download** client certificates from the app's web interface; each
+  client's card shows the password of its bundle
 - Optional: let Home Assistant see each visitor's own address - the card
   **Home Assistant connection** in the web interface shows the steps
   (Settings > System > Network > HTTP server > Reverse proxy). Without it the
@@ -79,13 +81,13 @@ email: admin@example.com
 upstream_host: homeassistant
 # upstream_port: 8123
 
-# mTLS settings
+# mTLS settings (each client's bundle gets a password of its own, shown in
+# the web interface - there is no password option)
 mtls_enabled: true
 client_names:
   - john-phone
   - john-laptop
   - mary-tablet
-client_cert_password: your-secure-password
 
 # CA certificate details
 ca_country: AT
@@ -170,8 +172,8 @@ page, administrators only):
   added to the certificate revocation list (CRL).
 - **All client certificates** (e.g. the CA key may have leaked): open
   **Regenerate CA**, type `REGENERATE-CA` and confirm. Every existing bundle
-  stops working at once; the active clients get new certificates, which you
-  download and distribute again. Revoked clients stay revoked - revoke the
+  stops working at once; the active clients get new certificates (bundles
+  with new passwords), which you download and distribute again. Revoked clients stay revoked - revoke the
   clients you want to drop for good *before* regenerating the CA.
 
 Deleting certificate files in the app's configuration folder

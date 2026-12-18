@@ -8,10 +8,11 @@
 # Loads the app's profile in enforce mode, boots the image confined by it
 # (like Supervisor does) and exercises every code path that touches files,
 # processes or the network: s6-overlay start-up, bashio, init-caddy (CA,
-# client certificates, CRL, Caddyfile, `caddy validate`), Caddy (admin API,
-# its ACME client against a closed local port), the cert-mgr panel (health,
-# dashboard and the shared UI's static files, state, a .p12 download, a
-# client add and a revocation, each
+# client certificates with their bundle passwords (3.1.0: the kernel's random
+# source), CRL, Caddyfile, `caddy validate`), Caddy (admin API, its ACME
+# client against a closed local port), the cert-mgr panel (health, dashboard
+# with the bundle passwords and the shared UI's static files, state, a .p12
+# download, a client add and a revocation, each
 # with `openssl ca` and a forced `caddy reload`), the "Public certificate"
 # card (Caddy's acme.log, openssl x509 on Caddy's storage, the live probe of
 # port 443), the cert-monitor (sensors and the "no public certificate"
@@ -24,8 +25,10 @@
 # (lan.py, the listener on 4443), a clean `docker stop`
 # (< 10 s, exit 0, no s6 warnings) and a
 # restart as Supervisor does it (a new container with the previous /data)
-# with a new client name and a new client_cert_password (issuance and .p12
-# re-encryption at start-up). Header authentication (2.3.0) is on: the key
+# with a new client name (issuance at start-up) and bundles that the start
+# repairs: one without its password file, as 3.0.1 left it (a new password),
+# one that is missing (exported again with its password), and the temporary
+# file of an interrupted export. Header authentication (2.3.0) is on: the key
 # file (headerauth.py), the list of active client certificates (caddyctl.py,
 # at the start and before each reload) and the gate run under the profile;
 # custom Caddyfile snippets (2.3.0) are in use: customconf.py reads
@@ -126,7 +129,7 @@ cat >"${WORK}/data/options.json" <<'JSON'
  "upstream_host": "127.0.0.1", "upstream_port": 8123, "mtls_enabled": true,
  "ca_country": "AT", "ca_state": "Styria", "ca_locality": "Graz",
  "ca_organization": "LinumIQ", "ca_common_name": "AppArmor smoke CA",
- "client_names": ["alice", "bob"], "client_cert_password": "aa-smoke-password",
+ "client_names": ["alice", "bob"],
  "acme_dns_provider": "none", "dns_api_token": "", "log_level": "info",
  "cert_expiry_warn_days": [30, 14, 7, 1], "cert_check_interval_hours": 6}
 JSON
@@ -180,6 +183,16 @@ http_code() { # http_code <method> <path> [curl args...]
     cexec curl -s -o /dev/null -w '%{http_code}' "$@" -X "${method}" "http://127.0.0.1:8099${path}" || true
 }
 state() { cexec jq -r "$1" /data/state.json 2>/dev/null; }
+# bundles_open <client>...: each bundle opens with its password file (0600;
+# openssl reads the password from the file).
+bundles_open() {
+    local c
+    for c in "$@"; do
+        [[ "$(cexec stat -c %a "/data/certs/mTLS-client-${c}.p12.password" 2>/dev/null)" == 600 ]] &&
+            cexec openssl pkcs12 -legacy -noout -in "/data/certs/mTLS-client-${c}.p12" \
+                -passin "file:/data/certs/mTLS-client-${c}.p12.password" >/dev/null 2>&1 || return 1
+    done
+}
 
 check "panel healthy under ${PROFILE}" wait_for 90 health
 check "Caddy admin API up under ${PROFILE}" wait_for 30 admin_up
@@ -294,6 +307,11 @@ reloads_before="$(log_count 'stopped previous server')"
 code="$(http_code POST /api/clients -H "X-Ingress-Path: ${INGRESS_PREFIX}" --data-urlencode name=carol)"
 check "client add answered (got ${code})" test "${code}" == 303
 check "carol issued and active" test "$(state '.clients[] | select(.name == "carol") | .status')" == active
+# Bundle passwords (3.1.0): made at the start (alice, bob) and by the panel
+# (carol) under the profile; the panel reads them for the dashboard.
+check "bundle passwords: alice, bob and carol open with their password files (0600), the dashboard shows the three" eval '
+    bundles_open alice bob carol &&
+    test "$(cexec curl -fsS http://127.0.0.1:8099/ 2>/dev/null | grep -o client-card__password-value | wc -l)" == 3'
 code="$(http_code POST /api/clients/bob/revoke -H "X-Ingress-Path: ${INGRESS_PREFIX}" --data-urlencode reason=superseded)"
 check "client revoke answered (got ${code})" test "${code}" == 303
 check "bob revoked, CRL regenerated" \
@@ -323,15 +341,20 @@ stop_container() {
         && ! "${DOCKER}" logs "${CTR}" 2>&1 \
             | grep -E 'finish script lifetime|unable to stop service|s6-ipcclient: fatal|sending it a SIGKILL' >/dev/null
 }
+# For the restart below, bundles that its start repairs under the profile:
+# alice's without its password file (as 3.0.1 left it), carol's missing, and
+# the temporary file of an interrupted export (of revoked bob).
+cexec rm -f /data/certs/mTLS-client-alice.p12.password /data/certs/mTLS-client-carol.p12 || true
+cexec sh -c ': >/data/certs/mTLS-client-bob.p12.tmp' || true
 check "clean docker stop (< 10 s, exit 0, no s6 warnings)" stop_container
 
-# Restart: a new container under the profile with the previous /data, a new
-# client name and a new client_cert_password - and a .localhost domain, so
-# that Caddy's internal issuer gives it a certificate at once and the
-# header-authentication gate answers HTTPS requests (no upstream: 502 = let
-# through, 403 = refused by the gate, 000 = refused in the handshake).
+# Restart: a new container under the profile with the previous /data and a
+# new client name - and a .localhost domain, so that Caddy's internal issuer
+# gives it a certificate at once and the header-authentication gate answers
+# HTTPS requests (no upstream: 502 = let through, 403 = refused by the gate,
+# 000 = refused in the handshake).
 "${DOCKER}" cp "${CTR}:/data" - >"${WORK}/data.tar"
-jq '.client_names += ["dave"] | .client_cert_password = "aa-smoke-password-2" | .domain = "caddy-mtls-aa.localhost"' \
+jq '.client_names += ["dave"] | .domain = "caddy-mtls-aa.localhost"' \
     "${WORK}/data/options.json" >"${WORK}/options.json"
 mv "${WORK}/options.json" "${WORK}/data/options.json"
 cp "${WORK}/data/options.json" "${WORK}/tmp/.bashio/addons.self.options.config.cache"
@@ -361,8 +384,11 @@ check "restart: PID 1 confined by ${PROFILE} (enforce)" \
 check "restart: init-caddy completed" wait_for 30 logs_contain "Init complete:"
 check "restart: dave (new in client_names) issued" \
     test "$(state '.clients[] | select(.name == "dave") | .status')" == active
-check "restart: .p12 bundles re-encrypted with the new password" \
-    logs_contain "Re-encrypted the .p12 bundle of client 'alice'"
+check "restart: alice's bundle (no password file) got a password of its own, carol's missing bundle exported again" eval '
+    logs_contain "The .p12 bundle of client '"'"'alice'"'"' now has a password of its own" &&
+    logs_contain "Exported the .p12 bundle of client '"'"'carol'"'"' again with its password"'
+check "restart: the bundles of alice, carol and dave open with their password files (0600), no temporary file left" eval '
+    bundles_open alice carol dave && test -z "$(cexec find /data/certs -name "*.tmp")"'
 printf 'X-Custom-PSK: %s\n' "$(cat "${WORK}/key")" | "${DOCKER}" exec -i "${CTR}" sh -c 'cat > /tmp/h-key'
 gate() { # gate [curl args]: the status of a request to the public site
     cexec curl -sk --max-time 10 -o /dev/null -w '%{http_code}' --resolve caddy-mtls-aa.localhost:443:127.0.0.1 \

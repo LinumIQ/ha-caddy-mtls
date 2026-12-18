@@ -154,6 +154,34 @@
               </span>
               {% endif %}
             </div>
+            {% if c.status == 'active' %}
+            {% set password = (bundle_passwords or {}).get(c.name) %}
+            <div class="client-card__password">
+              {% if password %}
+              <details class="disclosure">
+                <summary>Password of the .p12 bundle</summary>
+                <div class="disclosure__body">
+                  <div class="client-card__password-row">
+                    <code class="client-card__password-value" id="p12-password-{{ loop.index }}">{{ password }}</code>
+                    <button class="btn-secondary" type="button" data-copy-from="p12-password-{{ loop.index }}" hidden>Copy</button>
+                  </div>
+                  <p class="client-card__password-note">
+                    Type it with the hyphens when you import
+                    <code>mTLS-client-{{ c.name }}.p12</code> on a device (a
+                    click on it selects all of it). Only this bundle has it;
+                    Regenerate makes a new certificate with a new password.
+                  </p>
+                </div>
+              </details>
+              {% else %}
+              <p class="client-card__password-missing">
+                The password of this bundle is not available. Restart the
+                app to give the bundle a new one; if this stays, use
+                Regenerate.
+              </p>
+              {% endif %}
+            </div>
+            {% endif %}
           </article>
           {% else %}
           <div class="empty-state">No clients yet.</div>
@@ -167,6 +195,7 @@
           <code>{{ rt.config_folder }}/certs/</code> - called
           <code>{{ rt.config_folder_legacy }}/certs/</code> in apps that still
           use the old name, for example Advanced SSH &amp; Web Terminal.
+          Their passwords are not copied: they are only on the cards above.
         </p>
         {% endif %}
 
@@ -296,6 +325,30 @@
               field.select();
             }
           );
+        });
+      })();
+
+      // "Copy" beside a client's .p12 password (card "Client
+      // certificates"): shown only where the clipboard API works (a secure
+      // context); everywhere else a click on the password selects all of
+      // it for Ctrl+C. The password stays on the page: nothing is sent.
+      (function () {
+        if (!(window.isSecureContext && navigator.clipboard && navigator.clipboard.writeText)) return;
+        var buttons = document.querySelectorAll("button[data-copy-from]");
+        Array.prototype.forEach.call(buttons, function (button) {
+          var source = document.getElementById(button.getAttribute("data-copy-from"));
+          if (!source) return;
+          button.hidden = false;
+          button.addEventListener("click", function () {
+            navigator.clipboard.writeText(source.textContent).then(
+              function () {
+                button.textContent = "Copied";
+              },
+              function () {
+                button.hidden = true;
+              }
+            );
+          });
         });
       })();
     </script>

@@ -9,6 +9,7 @@ This app provides a Caddy reverse proxy with mutual TLS (mTLS) authentication fo
 - 📱 **Easy Certificate Distribution** - dedicated download page (admin-only ingress panel)
 - 🌐 **DNS-01 Challenge Support** - for when port 80 is unavailable
 - 👥 **Multiple Client Certificates** - generate certificates for each user/device
+- 🔏 **A password per certificate** (since 3.1.0) - every client's `.p12` bundle has a random password of its own, shown on the client's card in the web UI
 - 🛠️ **Web Certificate Manager** - add, revoke and regenerate certificates from the ingress UI
 - ♻️ **Certificate Revocation List (CRL)** - revoked clients are rejected on the next handshake without restarts
 - 📅 **Expiration Notifications** - per-cert sensors and persistent notifications as expiry approaches
@@ -297,7 +298,10 @@ Steps:
    the new app, start the old one).
 5. In the new app, paste the options (**Configuration**, **Edit in YAML**),
    set the host ports under **Network** as before, and switch on **Show in
-   sidebar**, **Start on boot** and **Watchdog** as you had them.
+   sidebar**, **Start on boot** and **Watchdog** as you had them. (The old
+   option `client_cert_password` has no place in the new app: Home Assistant
+   drops it when you save. Since 3.1.0 every bundle has a password of its
+   own, see [Bundle passwords](#bundle-passwords-since-310).)
 6. Custom Caddyfile snippets (since 2.3.0): the Supervisor creates the new
    app's folder `app_configs/fdbe5e59_caddy_mtls/` at the app's first start
    (and when a backup of the app is restored), not at installation, so it
@@ -311,8 +315,9 @@ Steps:
    (with the **Samba share** or a terminal app; older versions of those apps
    show `addon_configs`).
 7. Start the new app and open its web interface: download the new bundles
-   (**Client certificates**) and install them, with the new CA certificate,
-   on every device; remove the old ones there.
+   (**Client certificates**; each client's card shows its bundle's password)
+   and install them, with the new CA certificate, on every device; remove the
+   old ones there.
 8. When everything works: uninstall the old app (this deletes its private
    storage, including the old CA - your backup keeps a copy). Its folder
    `app_configs/2644ca2c_caddy_mtls/` (copies of the old CA certificate and
@@ -492,7 +497,6 @@ network works as well.
 | `upstream_port`             | (unset)          | Backend service port. Unset with `upstream_host: homeassistant`: Home Assistant Core's own port, read from the Supervisor (80 on new Home Assistant OS installations since 2026.8, 8123 on older ones). Required for any other `upstream_host` |
 | `mtls_enabled`              | `true`           | Enable client certificate authentication                                                                                |
 | `client_names`              | `["user"]`       | Client certificate names; a name the app does not know yet gets a certificate at every start (see [Adding New Users](#adding-new-users)) |
-| `client_cert_password`      | `LinumIQ`        | Password for .p12 files - set your own; changing it re-encrypts the existing bundles at the next start (see [Changing the certificate password](#changing-the-certificate-password)) |
 | `log_level`                 | `info`           | App / Caddy log verbosity (`trace`, `debug`, `info`, `notice`, `warning`, `error`, `fatal`); `debug` and `trace` also turn the access logs on. Since 2.3.0 `trace` no longer turns on bashio's own trace output, which printed the whole options - passwords and keys included |
 | `access_log`                | `false`          | Log every proxied request (Caddy's access log, ~1.5 KB per request); see [Logs](#logs)                                  |
 | `forwarded_headers`         | `auto`           | Whether Home Assistant gets each visitor's own address (`auto`, `always`, `never`; `never` only with `mtls_enabled: true`); see [Home Assistant Core Configuration](#home-assistant-core-configuration) |
@@ -500,6 +504,11 @@ network works as well.
 | `header_auth_key`           | (empty)          | The pre-shared key: 32-256 characters (`A-Z a-z 0-9 . _ ~ + / = -`); empty = header authentication off (since 2.3.0) |
 | `cert_expiry_warn_days`     | `[30, 14, 7, 1]` | List of days-before-expiry thresholds at which to fire a notification (one notification per crossed threshold per cert) |
 | `cert_check_interval_hours` | `6`              | How often the `cert-monitor` service polls certificate metadata and publishes sensor states (`1`-`168`)                 |
+
+Up to 3.0.x the option `client_cert_password` (default `LinumIQ`) set one
+password for all `.p12` bundles. Since 3.1.0 every bundle has a password of
+its own and the option is gone: see
+[Bundle passwords](#bundle-passwords-since-310).
 
 ### Upstream port (since 2.0.0)
 
@@ -665,8 +674,8 @@ every client. **Switching it off:** empty `header_auth_key` and restart.
   `refused: certificate not in the active list` (without mTLS: `refused:
   header absent` / `refused: header present with a wrong value`).
 - The key is kept in the app's options (by the Supervisor, and included
-  in backups of the app, like `client_cert_password` and
-  `dns_api_token`) and, while the app runs, inside its container (in the
+  in backups of the app, like `dns_api_token`) and, while the app runs,
+  inside its container (in the
   option cache of the app's scripts, and in a file with mode 0600 that
   Caddy reads per request). It is not in the generated Caddyfile, Caddy's
   saved configuration, the log, the web interface (which shows only its
@@ -832,6 +841,8 @@ printer.home.example.com {
 1. Open the app's web UI (**Open Web UI** on the app's page, or its entry
    in the sidebar if you switched that on; admin only)
 2. Click the download button for each client certificate
+3. Click **Password of the .p12 bundle** on the same card for the bundle's
+   password (see [Bundle passwords](#bundle-passwords-since-310))
 
 > The download links are served through Home Assistant Ingress and require an
 > authenticated admin session. There are intentionally no QR codes: a QR
@@ -846,6 +857,9 @@ folder of its own configuration folder in Home Assistant:
 - `mTLS-CA.crt` - the CA certificate,
 - `mTLS-CA.crl` - the certificate revocation list,
 - `mTLS-client-<name>.p12` - the bundle of each **active** client.
+
+The bundles' passwords are not copied: the web interface shows each on its
+client's card.
 
 The folder is `<app ID>/certs/` in Home Assistant's app configuration
 folders. The app ID ends in `_caddy_mtls` and starts with a hash of the
@@ -880,12 +894,17 @@ The copies are for download only: deleting them revokes nothing.
 
 ## Installing Client Certificates
 
+Each bundle has a password of its own: the web interface shows it on the
+client's card under **Client certificates** (click **Password of the .p12
+bundle**). Enter it with its hyphens where a step below asks for the
+bundle's password.
+
 ### iOS / iPadOS
 
 1. Download the .p12 file (tap download link)
 2. Go to **Settings → Profile Downloaded**
 3. Tap **Install** and enter your device passcode
-4. Enter the certificate password when prompted
+4. Enter the bundle's password when prompted
 5. Go to **Settings → General → About → Certificate Trust Settings**
 6. Enable full trust for the CA certificate
 
@@ -895,7 +914,7 @@ The copies are for download only: deleting them revokes nothing.
 2. Go to **Settings → Security → Encryption & credentials**
 3. Tap **Install a certificate → VPN & app user certificate**
 4. Select the downloaded .p12 file
-5. Enter the certificate password
+5. Enter the bundle's password
 6. Name the certificate and tap OK
 
 ### Windows
@@ -904,7 +923,7 @@ The copies are for download only: deleting them revokes nothing.
 2. Double-click the file to open the Certificate Import Wizard
 3. Select **Current User** and click Next
 4. Click Next to confirm the file path
-5. Enter the certificate password
+5. Enter the bundle's password
 6. Select **Automatically select the certificate store**
 7. Click Finish
 
@@ -913,7 +932,7 @@ The copies are for download only: deleting them revokes nothing.
 1. Download the .p12 file
 2. Double-click to open in Keychain Access
 3. Select **login** keychain
-4. Enter the certificate password when prompted
+4. Enter the bundle's password when prompted
 5. The certificate will be added to your keychain
 
 ### Linux (Firefox)
@@ -922,14 +941,14 @@ The copies are for download only: deleting them revokes nothing.
 2. Open Firefox and go to **Settings → Privacy & Security → Certificates**
 3. Click **View Certificates → Your Certificates** tab
 4. Click **Import** and select the .p12 file
-5. Enter the certificate password
+5. Enter the bundle's password
 
 ### Linux (Chrome/Chromium)
 
 1. Download the .p12 file
 2. Go to **Settings → Privacy and security → Security → Manage certificates**
 3. Click **Import** and select the .p12 file
-4. Enter the certificate password
+4. Enter the bundle's password
 
 ## Public certificate status (since 2.0.1)
 
@@ -1120,22 +1139,28 @@ address. See `ALLOWED_INGRESS_IPS` in
   reload dropped them), and ignored entries. See
   [Custom Caddyfile snippets](#custom-caddyfile-snippets-since-230).
 
-- **Add a client** - issues a new client certificate, adds it to the
-  active allowlist and reloads Caddy in-place. A name has 1-64 characters
-  (letters, digits, `.`, `_`, `-`) and does not start with a dot - the same
-  rule as for `client_names`. A name that already exists (also a revoked
-  one) is rejected with an error message.
+- **Add a client** - issues a new client certificate (its bundle with a
+  password of its own), adds it to the active allowlist and reloads Caddy
+  in-place. A name has 1-64 characters (letters, digits, `.`, `_`, `-`) and
+  does not start with a dot - the same rule as for `client_names`. A name
+  that already exists (also a revoked one) is rejected with an error
+  message.
 - **Revoke a client** - revokes the cert in the CA database, regenerates
   the CRL, removes the client from the active allowlist and reloads
   Caddy. Subsequent handshakes from that client are rejected.
 - **Regenerate a client** - revokes the old serial (it remains in the
-  CRL) and issues a fresh certificate under the same name.
+  CRL) and issues a fresh certificate under the same name, in a new bundle
+  with a new password.
 - **Regenerate the CA** - destructive: a new CA, new certificates for the
-  active clients; every existing client bundle stops working. Revoked
-  clients stay revoked (they stay in the list as history and are not
-  re-issued). Requires you to type `REGENERATE-CA` in the confirmation
-  field; any other value is rejected with an error message.
+  active clients (new bundles with new passwords); every existing client
+  bundle stops working. Revoked clients stay revoked (they stay in the list
+  as history and are not re-issued). Requires you to type `REGENERATE-CA`
+  in the confirmation field; any other value is rejected with an error
+  message.
 - **Downloads** - CA certificate, CRL and per-client `.p12` bundles.
+- **Bundle passwords** (since 3.1.0) - on each active client's card, shown
+  after a click on **Password of the .p12 bundle**. See
+  [Bundle passwords](#bundle-passwords-since-310).
 
 ## Adding New Users
 
@@ -1146,7 +1171,8 @@ app issues a certificate for each listed name it does not know yet:
 1. Go to the app configuration
 2. Add new names to the `client_names` list
 3. Restart the app
-4. Download the new certificates from the web interface
+4. Download the new certificates from the web interface (each client's card
+   shows its bundle's password)
 
 Names have 1-64 characters (letters, digits, `.`, `_`, `-`) and do not
 start with a dot; Supervisor refuses the configuration otherwise. The
@@ -1155,16 +1181,66 @@ option never revokes anything: removing a name keeps its certificate valid
 is skipped with a warning in the log - a revoked name is never issued
 again, so pick a new name for a replacement device.
 
-## Changing the certificate password
+## Bundle passwords (since 3.1.0)
 
-`client_cert_password` protects the `.p12` bundles (the default `LinumIQ` is
-public - set your own). After you change it, the app checks at the next
-start whether each active client's bundle opens with the new password and
-re-encrypts every one that does not (the log shows one line per bundle);
-the copies in the app's `certs` folder (`app_configs/<slug>/certs/` or,
-in some apps, `addon_configs/<slug>/certs/` - see
-[Method 2: File Access](#method-2-file-access)) are refreshed too. Download the bundles again and give your users the new password -
-bundles they downloaded before keep the old one.
+<a id="changing-the-certificate-password"></a>
+
+Every client's `.p12` bundle has a password of its own. The app makes it
+together with the bundle whenever it issues a certificate - at the start for
+a new name in `client_names`, and with **Add**, **Regenerate** and
+**Regenerate CA** in the web interface: a new certificate always comes with
+a new password, never with one of an earlier bundle. A password has 20
+characters in four groups of five, joined by hyphens (for example
+`k7m2p-x9q4w-h3n8r-t5v6y`; the hyphens are part of it): lowercase letters
+and digits without `i`, `l`, `o`, `0` and `1`, which are easy to mix up,
+drawn from the kernel's random source (about 99 bits).
+
+- **Where you see it:** in the web interface under **Client certificates**,
+  on the client's card - click **Password of the .p12 bundle**. A click on
+  the password selects all of it; **Copy** appears when Home Assistant is
+  opened over HTTPS (browsers let a page copy only there). Revoked clients
+  show none. Give each user the password of their own bundle, by another way
+  than the bundle itself: whoever has both can use the certificate.
+- **Where it is kept:** beside the bundle in the app's private storage,
+  `/data/certs/mTLS-client-<name>.p12.password` (mode 0600), and nowhere
+  else: it is not copied to the `certs` folder of the app's configuration
+  folder (see [Method 2: File Access](#method-2-file-access)) and never
+  written to the log, a URL, a notification or the integration's status
+  document. The web interface's page is sent with `Cache-Control: no-store`,
+  so that the browser keeps no copy of it. The app's backups contain its
+  private storage: a backup holds the bundles together with their
+  passwords - keep it as safe as the bundles.
+- **At every start** the app checks that each active client's bundle opens
+  with its password. A bundle that is missing or does not open is exported
+  again from the client's key and certificate with the same password; a
+  bundle without a usable password file gets a new password. Each repair is
+  one line in the log, without the password. The key and the certificate
+  never change here, so devices that imported the bundle keep working. If
+  the key or the certificate is missing, a warning says so: use
+  **Regenerate** for that client.
+
+### After the update from 3.0.x or earlier
+
+Up to 3.0.x one option, `client_cert_password` (default `LinumIQ`),
+protected all bundles. 3.1.0 no longer has it. At its first start every
+active client's bundle gets a password of its own, with one line per client
+in the log (`The .p12 bundle of client '<name>' now has a password of its
+own: ...`).
+
+- Devices that imported a bundle keep working and need nothing: the
+  certificates and keys stay the same.
+- A bundle downloaded before the update still opens with the old password.
+  For a new device, download the bundle again and use the password on the
+  client's card; with mTLS on, the copies in the `certs` folder are
+  replaced at the start as well.
+- The bundles of revoked clients stay as they were; their certificates are
+  revoked, whatever the password.
+- A saved value of `client_cert_password` is ignored. The Supervisor no
+  longer passes it to the app and logs a warning when the app starts
+  (**Settings > System > Logs**, Supervisor: `Option 'client_cert_password'
+  does not exist in the schema for Caddy mTLS Proxy (fdbe5e59_caddy_mtls)`).
+  The configuration's YAML view (**Edit in YAML**) still shows the value
+  until you save the configuration the next time, which removes it.
 
 ## Certificate Revocation
 
@@ -1473,20 +1549,30 @@ caddy-mtls/tests/real-core.sh caddy-mtls-test [ghcr.io/linumiq/amd64-addon-caddy
 
 The build arguments are optional (`BUILD_FROM` defaults to the base image
 the Dockerfile names; `BUILD_ARCH` and `BUILD_VERSION` only fill labels).
-The unit tests of the web interface (`test_ui.py`) and of the integration
-API's wiring (`test_integration.py`) need the panel's dependencies
+The unit tests of the web interface (`test_ui.py`), of the integration
+API's wiring (`test_integration.py`) and of the bundle passwords' panel
+side (`test_bundle_passwords.py`) need the panel's dependencies
 (`pip install --require-hashes --only-binary=:all: -r
 caddy-mtls/requirements.txt`); without them they are skipped. For
-`test_integration.py`, `CADDY_MTLS_TESTS_REQUIRE_PANEL=1` turns a missing
-dependency into a failure instead.
+`test_integration.py` and `test_bundle_passwords.py`,
+`CADDY_MTLS_TESTS_REQUIRE_PANEL=1` turns a missing dependency into a
+failure instead. `test_bundle_passwords.py` also runs the app's shell
+helpers: it needs bash, jq, flock and openssl with its legacy provider
+(skipped with "... not installed" otherwise).
 
 - `tests/smoke.sh <image>` boots the image several times with
   `--network none` (no external traffic): the panel, the CA and client
   certificates, real mTLS handshakes before and after adding, revoking and
   regenerating clients (also without the CA database's copy or the `.crt`),
-  "Regenerate CA", the CRL, the plain-HTTP site, two restarts as Supervisor
-  does them (a new container with the previous `/data`: new and invalid
-  `client_names`, a changed `client_cert_password`), `mtls_enabled: false`,
+  "Regenerate CA", the bundle passwords (one file per bundle, 0600, new with
+  every certificate, the bundle opens with it and not with `LinumIQ`, shown
+  on the client's card of a page sent with `no-store`, in no log line and not
+  in the integration's status document), the CRL, the plain-HTTP site, two
+  restarts as Supervisor does them (a new container with the previous
+  `/data`: new and invalid `client_names`, bundles as 3.0.1 left them - one
+  shared password, no password files - that get a password of their own
+  once, also in the `certs` copies, keys and certificates unchanged),
+  `mtls_enabled: false`,
   one start per DNS provider (dummy tokens; the rendered `dns` directive must
   pass `caddy validate` and Caddy must run with it), the log hygiene (no
   access log by default, silent health probes, `access_log: true`), the
@@ -1530,10 +1616,11 @@ dependency into a failure instead.
   AppArmor kernel) loads the profile in enforce mode, boots the image under
   it with a header key and a custom file, adds and revokes a client, shows
   the "Public certificate" card, raises and dismisses the notification at a
-  fake Supervisor, restarts it with a new client name and a new
-  `client_cert_password`, sends requests through the header-authentication
-  gate and fails on any AppArmor denial (kernel log and, if auditd runs, the
-  audit log).
+  fake Supervisor, makes the bundle passwords (at the start and in the
+  panel) and shows them, restarts it with a new client name and bundles to
+  repair (one without its password file, one missing, a stale temporary
+  file), sends requests through the header-authentication gate and fails on
+  any AppArmor denial (kernel log and, if auditd runs, the audit log).
 - `tests/unit/` (standard library only, also run by CI): the expiry
   monitor's entity ids and notification thresholds, the public certificate
   state (Caddy's log events, storage, checklist) and the notification's
@@ -1547,8 +1634,12 @@ dependency into a failure instead.
   the active folder - never the hash of an empty certificate - and the
   reload that regenerates it first); the custom snippets (`customconf.py`:
   which files count, the import rule, Caddy's messages, the integrity check
-  against configurations Caddy built, `fixtures/customconf/`); the panel's
-  templates (with Jinja2, inside the image).
+  against configurations Caddy built, `fixtures/customconf/`); the bundle
+  passwords (`test_bundle_passwords.py`: `cert-helpers.sh` in init-caddy's
+  shell options - the generator's format, alphabet and even use of the
+  random bytes, the issuance, the repair at the start in every case, the
+  files' names -, the card, the routes and logs of the real panel); the
+  panel's templates (with Jinja2, inside the image).
 - `tests/real-core.sh <image> [<2.1.x image>]` (not in CI) runs Home
   Assistant Core 2026.11.3 on an `--internal` Docker network as
   `homeassistant:8123`, onboards a test user and checks against it: 2.1.x

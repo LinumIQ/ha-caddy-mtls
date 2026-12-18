@@ -3,7 +3,8 @@
 # Home Assistant app: Caddy mTLS Proxy
 # Init oneshot: validate config, ensure the CA, refresh /data/state.json
 # metadata, issue certificates for new names in `client_names` (every start),
-# re-encrypt .p12 bundles after a client_cert_password change, check whether
+# make sure every active client's .p12 bundle has a password of its own and
+# opens with it, check whether
 # the upstream accepts forwarded requests (forwarded_headers), set up header
 # authentication (the key file, the list of active certificates), collect and
 # check the custom Caddyfile snippets, render the Caddyfile, generate the
@@ -13,8 +14,8 @@ set -e
 
 # bashio's trace output prints the arguments of its functions - among them
 # the app's whole options with every secret (header_auth_key,
-# dns_api_token, client_cert_password): never more than debug here (since
-# 2.3.0; log_level trace still turns everything else on).
+# dns_api_token): never more than debug here (since 2.3.0; log_level trace
+# still turns everything else on).
 # shellcheck disable=SC2154,SC2034
 if (( __BASHIO_LOG_LEVEL > __BASHIO_LOG_LEVEL_DEBUG )); then
     __BASHIO_LOG_LEVEL="${__BASHIO_LOG_LEVEL_DEBUG}"
@@ -95,8 +96,6 @@ CA_LOCALITY="$(bashio::config 'ca_locality')"
 CA_ORGANIZATION="$(bashio::config 'ca_organization')"
 CA_COMMON_NAME="$(bashio::config 'ca_common_name')"
 
-CLIENT_CERT_PASSWORD="$(bashio::config 'client_cert_password')"
-
 ACME_DNS_PROVIDER="$(bashio::config 'acme_dns_provider')"
 DNS_API_TOKEN="$(bashio::config 'dns_api_token')"
 # Optional (password?): bashio prints "null" when the key is missing.
@@ -106,8 +105,7 @@ ACCESS_LOG="$(bashio::config 'access_log' 'false')"
 
 # Required by the helper functions and the cert-mgr / cert-monitor services.
 export CERT_DIR DOMAIN \
-       CA_COUNTRY CA_STATE CA_LOCALITY CA_ORGANIZATION CA_COMMON_NAME \
-       CLIENT_CERT_PASSWORD
+       CA_COUNTRY CA_STATE CA_LOCALITY CA_ORGANIZATION CA_COMMON_NAME
 
 ###############################################################################
 # Validation
@@ -198,10 +196,6 @@ if [[ -n "${ACME_CA_URL}" ]]; then
         bashio::exit.nok "ACME_CA_URL is not a plain http(s) URL."
     fi
     bashio::log.warning "ACME_CA_URL is set: certificates are requested from ${ACME_CA_URL} only (test override)."
-fi
-
-if bashio::var.true "${MTLS_ENABLED}" && bashio::var.is_empty "${CLIENT_CERT_PASSWORD}"; then
-    bashio::exit.nok "client_cert_password must be set when mTLS is enabled."
 fi
 
 ###############################################################################
@@ -313,23 +307,45 @@ if bashio::var.true "${MTLS_ENABLED}"; then
     for client_name in "${OPTION_CLIENTS[@]}"; do
         ensure_option_client "${client_name}"
     done
-
-    # Every active client's .p12 bundle must open with the current
-    # client_cert_password; otherwise (the password was changed - bundles
-    # issued with the old one, e.g. the public default, kept it) it is
-    # re-exported from the client's key and certificate. The /config mirror
-    # below copies the new bundles.
-    mapfile -t ACTIVE_CLIENTS < <(state_active_clients)
-    for client_name in "${ACTIVE_CLIENTS[@]}"; do
-        [[ -z "${client_name}" ]] && continue
-        client_p12_opens "${client_name}" && continue
-        if reencrypt_client_p12 "${client_name}"; then
-            bashio::log.info "Re-encrypted the .p12 bundle of client '${client_name}' with the current client_cert_password."
-        else
-            bashio::log.warning "The .p12 bundle of client '${client_name}' does not open with the current client_cert_password and could not be re-exported (key or certificate missing)."
-        fi
-    done
 fi
+
+###############################################################################
+# Bundle passwords (since 3.1.0): every active client's .p12 bundle has a
+# password of its own, in its password file beside it, and opens with it.
+# heal_client_bundle (cert-helpers.sh) exports a bundle again where that is
+# not so: after an update from 3.0.1 or earlier (the bundles were encrypted
+# with the former option client_cert_password: each gets a new password of
+# its own), or after an export that was interrupted. Also with mTLS off: the
+# web interface offers the bundles in both modes. Temporary files of an
+# interrupted export (*.p12.tmp, *.p12.password.tmp - no other file of a
+# client ends like that) go first. The /config mirror below copies the new
+# bundles, never the password files. No password is ever logged.
+###############################################################################
+if [[ -d "${CERT_DIR}" ]]; then
+    find "${CERT_DIR}" -maxdepth 1 -type f \
+        \( -name 'mTLS-client-*.p12.tmp' -o -name 'mTLS-client-*.p12.password.tmp' \) -delete 2>/dev/null || true
+fi
+mapfile -t ACTIVE_CLIENTS < <(state_active_clients)
+for client_name in "${ACTIVE_CLIENTS[@]}"; do
+    [[ -z "${client_name}" ]] && continue
+    heal_result="$(heal_client_bundle "${client_name}")" || true
+    case "${heal_result}" in
+        ok)
+            ;;
+        reexported)
+            bashio::log.info "Exported the .p12 bundle of client '${client_name}' again with its password (the bundle was missing or did not open with it)."
+            ;;
+        new-password)
+            bashio::log.info "The .p12 bundle of client '${client_name}' now has a password of its own: the app's web interface shows it on the client's card (Client certificates)."
+            ;;
+        missing)
+            bashio::log.warning "The .p12 bundle of client '${client_name}' could not be exported again: its key or certificate is missing. Regenerate the client in the app's web interface."
+            ;;
+        *)
+            bashio::log.warning "The .p12 bundle of client '${client_name}' could not be exported again (openssl failed); the next start tries again."
+            ;;
+    esac
+done
 
 ###############################################################################
 # Populate active client cert directory + (re)generate CRL

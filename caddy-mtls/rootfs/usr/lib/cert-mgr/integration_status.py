@@ -34,8 +34,9 @@ No secrets: the document is assembled from named fields only (never a whole
 file, never an error text of Caddy, the ACME server or a custom snippet:
 those can quote a key, a password or the e-mail address); every text is
 sanitised and length-limited, and as a second line of defence the values of
-the options of type password and the e-mail option are redacted from it and
-anything that looks like an e-mail address is removed.
+the options of type password and the e-mail option and the password of
+every client's .p12 bundle (its password file in CERT_DIR, since 3.1.0) are
+redacted from it and anything that looks like an e-mail address is removed.
 
 Standard library only (the panel's FastAPI is not needed to build it).
 """
@@ -44,6 +45,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import stat
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -60,8 +62,14 @@ DISCOVERY_SERVICE = "caddy_mtls"
 
 STATE_FILE = Path(os.environ.get("STATE_FILE", "/data/state.json"))
 OPTIONS_FILE = Path(os.environ.get("CADDY_MTLS_OPTIONS_FILE", "/data/options.json"))
+#: The client certificates and their bundles (cert-helpers.sh).
+CERT_DIR = Path(os.environ.get("CERT_DIR", "/data/certs"))
 #: The options of type password in config.yaml, and the e-mail address.
-SECRET_OPTIONS = ("client_cert_password", "dns_api_token", "header_auth_key", "email")
+SECRET_OPTIONS = ("dns_api_token", "header_auth_key", "email")
+#: The endings of a bundle's password file and of its temporary file while
+#: it is written (cert-helpers.sh; app.py has the same).
+BUNDLE_PASSWORD_SUFFIX = ".p12.password"
+BUNDLE_PASSWORD_FILES = (f"mTLS-client-*{BUNDLE_PASSWORD_SUFFIX}", f"mTLS-client-*{BUNDLE_PASSWORD_SUFFIX}.tmp")
 #: Something that looks like an e-mail address (second line of defence).
 _EMAIL_RE = re.compile(r"[^\s@<>()\"',;:]+@[^\s@<>()\"',;:]+")
 #: An ACME problem type as public_cert parses it ("connection", "dns", ...).
@@ -93,10 +101,38 @@ def iso_utc(value: Any) -> str | None:
     return dt.astimezone(timezone.utc).isoformat(timespec="seconds")
 
 
-def secret_values(options_file: Path | None = None) -> list[str]:
+def _bundle_passwords(cert_dir: Path) -> list[str]:
+    """The first line of every bundle password file (and temporary one)
+    in CERT_DIR, whatever it holds: regular files only, links not followed,
+    at most 4 KiB read of each."""
+    values: list[str] = []
+    try:
+        paths = sorted({p for pattern in BUNDLE_PASSWORD_FILES for p in cert_dir.glob(pattern)})
+    except OSError:
+        return values
+    for path in paths:
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        except OSError:
+            continue
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                continue
+            data = os.read(fd, 4096)
+        except OSError:
+            continue
+        finally:
+            os.close(fd)
+        value = data.split(b"\n", 1)[0].decode("utf-8", "replace").strip()
+        if value:
+            values.append(value)
+    return values
+
+
+def secret_values(options_file: Path | None = None, cert_dir: Path | None = None) -> list[str]:
     """The values that must never appear in the document: the options of
-    type password and the e-mail address (options.json), and the client
-    bundle password the panel got from init-caddy's environment."""
+    type password and the e-mail address (options.json), and the password
+    of every client's .p12 bundle (its password file in CERT_DIR)."""
     values: list[str] = []
     options = _read_json(options_file or OPTIONS_FILE)
     if isinstance(options, dict):
@@ -104,9 +140,7 @@ def secret_values(options_file: Path | None = None) -> list[str]:
             value = options.get(key)
             if isinstance(value, str) and value:
                 values.append(value)
-    env_password = os.environ.get("CLIENT_CERT_PASSWORD", "")
-    if env_password:
-        values.append(env_password)
+    values += _bundle_passwords(cert_dir or CERT_DIR)
     return values
 
 

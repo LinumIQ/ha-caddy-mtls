@@ -11,7 +11,9 @@ refreshed every 30 s), the connection to Home Assistant (upstream.py: does
 it accept forwarded requests, are visitor addresses passed on; refreshed
 every 30 s, "Check again"), the local-network HTTPS port (on or off), the
 CA and client certificate metadata, client
-bundle downloads, regenerating or revoking individual client certs, and
+bundle downloads and each bundle's password (since 3.1.0, one per bundle,
+revealed on the client's card; the page is never cached), regenerating or
+revoking individual client certs, and
 (with a typed confirmation) regenerating the entire CA (the mTLS CA - the
 public server certificate is Caddy's).
 
@@ -37,6 +39,7 @@ import logging
 import os
 import re
 import shlex
+import stat
 import subprocess
 import tempfile
 from contextlib import asynccontextmanager
@@ -124,9 +127,10 @@ templates = Jinja2Templates(directory=str(HERE / "templates"))
 def _bash_invoke(snippet: str) -> tuple[int, str, str]:
     """Run a bash snippet that has cert-helpers.sh + state.sh sourced.
 
-    The current process environment (CERT_DIR, CA_*, CLIENT_CERT_PASSWORD,
-    OPENSSL_CA_CNF, DOMAIN, ...) is inherited so the helpers see the same
-    config as the init oneshot.
+    The current process environment (CERT_DIR, CA_*, OPENSSL_CA_CNF,
+    DOMAIN, ...) is inherited so the helpers see the same config as the
+    init oneshot. Neither the snippet nor what the helpers print ever holds
+    a bundle password (they write it to its file only): both may be logged.
     """
     full = (
         "set -e\n"
@@ -235,6 +239,49 @@ def _client_name_error(name: str) -> str | None:
         "Client name may only contain letters, digits, dash, underscore "
         "and dot."
     )
+
+
+#: A client's bundle password (since 3.1.0): cert-helpers.sh makes one for
+#: every new bundle and keeps it beside the bundle in CERT_DIR, in the file
+#: mTLS-client-<name> + BUNDLE_PASSWORD_SUFFIX (mode 600): 20 of the 31
+#: symbols in four groups of five joined by hyphens, and a line break. The
+#: same constants as cert-helpers.sh (BUNDLE_PASSWORD_SUFFIX,
+#: BUNDLE_PASSWORD_SYMBOLS; tests/unit/test_bundle_passwords.py compares
+#: them).
+BUNDLE_PASSWORD_SUFFIX = ".p12.password"
+BUNDLE_PASSWORD_SYMBOLS = "abcdefghjkmnpqrstuvwxyz23456789"
+BUNDLE_PASSWORD_RE = re.compile(
+    rf"[{BUNDLE_PASSWORD_SYMBOLS}]{{5}}(?:-[{BUNDLE_PASSWORD_SYMBOLS}]{{5}}){{3}}"
+)
+
+
+def _bundle_password(name: str) -> str | None:
+    """The password of a client's bundle, read as openssl reads it (the
+    first line of its password file), or None without a usable one: no
+    file, not a regular file (a link is not followed), or a first line that
+    is not a password of the format above. The value is shown on the
+    client's card only - never logged, never in a URL or an error text."""
+    if not CLIENT_NAME_RE.fullmatch(name or ""):
+        return None
+    path = CERT_DIR / f"mTLS-client-{name}{BUNDLE_PASSWORD_SUFFIX}"
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        data = os.read(fd, 64)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    line = data.split(b"\n", 1)[0]
+    try:
+        text = line.decode("ascii")
+    except UnicodeDecodeError:
+        return None
+    return text if BUNDLE_PASSWORD_RE.fullmatch(text) else None
 
 
 def _find_client(state: dict[str, Any], name: str) -> dict[str, Any] | None:
@@ -453,12 +500,19 @@ def _runtime_json() -> dict[str, Any] | None:
 # Sync (def) routes run in the thread pool: they read files and call openssl.
 @app.get("/", response_class=HTMLResponse)
 def index(request: Request) -> Any:
+    """The dashboard. It shows the active clients' bundle passwords (each
+    behind a click): never stored by the browser or a cache (no-store)."""
     state = _read_state()
     ca_crt_exists = (CERT_DIR / "mTLS-CA.crt").exists()
     crl_exists = (CERT_DIR / "mTLS-CA.crl").exists()
     flash_error = request.query_params.get("error") or None
     flash_ok = request.query_params.get("ok") or None
     runtime = public_cert.read_runtime()
+    bundle_passwords = {
+        c["name"]: _bundle_password(c["name"])
+        for c in state.get("clients") or []
+        if isinstance(c, dict) and c.get("status") == "active" and isinstance(c.get("name"), str)
+    }
     return templates.TemplateResponse(
         request,
         "index.html",
@@ -468,6 +522,8 @@ def index(request: Request) -> Any:
             "crl_exists": crl_exists,
             "flash_error": flash_error,
             "flash_ok": flash_ok,
+            # The active clients' bundle passwords (None: no usable file).
+            "bundle_passwords": bundle_passwords,
             **_public_cert_context(),
             **_upstream_context(),
             # The facts of this start: the "Local network" card, the
@@ -481,6 +537,7 @@ def index(request: Request) -> Any:
             # counted or were ignored).
             "cc": customconf.card_context(customconf.read_state()),
         },
+        headers=_NO_STORE,
     )
 
 
@@ -728,9 +785,12 @@ async def regenerate_client(request: Request, name: str):
     snippet = (
         f"revoke_client_by_name {shlex.quote(name)} superseded {shlex.quote(serial)}\n"
     )
-    # Remove the previous on-disk artefacts so generate_client_cert will issue fresh.
+    # Remove the previous on-disk artefacts so generate_client_cert will issue
+    # fresh - a new certificate, a new bundle and a new password.
+    password_file = CERT_DIR / f"mTLS-client-{name}{BUNDLE_PASSWORD_SUFFIX}"
     snippet += (
-        f"rm -f {shlex.quote(str(crt))} {shlex.quote(str(p12))} {shlex.quote(str(CERT_DIR / f'mTLS-client-{name}.key'))}\n"
+        f"rm -f {shlex.quote(str(crt))} {shlex.quote(str(p12))} {shlex.quote(str(password_file))} "
+        f"{shlex.quote(str(CERT_DIR / f'mTLS-client-{name}.key'))}\n"
         f"generate_client_cert {shlex.quote(name)}\n"
         f"state_refresh_client {shlex.quote(name)}\n"
         "state_sync_active_dir\n"
