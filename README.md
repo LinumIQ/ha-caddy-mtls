@@ -137,6 +137,11 @@ client certificate. How to move, and what you set up again, is in the app's docu
   header authentication, troubleshooting. Home Assistant also shows it on the app's
   **Documentation** tab.
 - [Changelog](https://github.com/LinumIQ/ha-caddy-mtls/blob/main/caddy-mtls/CHANGELOG.md)
+  and [GitHub releases](https://github.com/LinumIQ/ha-caddy-mtls/releases): what changed
+  in each version. The app and the integration carry the same version number. Each version is
+  therefore offered twice: as an update of the app, and in the Marketplace as an update of the
+  integration, after which Home Assistant asks for a restart. That is also so when only one of
+  the two changed; the release notes say which.
 - [Issues](https://github.com/LinumIQ/ha-caddy-mtls/issues): report a problem or suggest an
   improvement. Please do not post keys, certificates, DNS API tokens or your domain.
 

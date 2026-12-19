@@ -4,10 +4,12 @@ name: Publish app
 # Publishes the app version in caddy-mtls/config.yaml when it is not in
 # the registry yet (ghcr.io/linumiq/app-caddy-mtls and the per-arch
 # images {amd64,aarch64}-app-caddy-mtls, tags <version> and latest,
-# signed with cosign). Nothing else publishes; no tag or release is needed.
-# A version that is in the registry is never pushed again, and a run whose
-# version main no longer names publishes nothing (checked again right before
-# the push, also in a re-run).
+# signed with cosign). Nothing else publishes them, and they need no tag:
+# the tag v<version> and then the version's GitHub release follow once
+# they are published (AGENTS.md "Releasing"), and a tag does not start this
+# workflow. A version that is in the registry is never pushed again, and a
+# run whose version main no longer names publishes nothing (checked again
+# right before the push, also in a re-run).
 #
 # Starts after the whole CI succeeded for a push to main (a red CI on main
 # holds the publication back while it stays red), or by hand from main
@@ -59,7 +61,7 @@ jobs:
       contents: read
       packages: write
       id-token: write
-    uses: LinumIQ/ha-shared/.github/workflows/app-publish.yml@5bf2e1c11a3d7b9683b4ffcec4bfdd1dc22e9d0f # shared.lock
+    uses: LinumIQ/ha-shared/.github/workflows/app-publish.yml@82c4c08e6898b489706c52ea7cd55d990676d519 # shared.lock
     with:
       app: caddy-mtls
       ref: ${{ github.event.workflow_run.head_sha || github.sha }}

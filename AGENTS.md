@@ -6,15 +6,16 @@ documentation, shown in Home Assistant).
 
 ## What is here
 
-One product, two parts that are released separately:
+One product, two parts, one version number. The number is kept in two files, and CI fails
+when they differ ("Releasing"):
 
 | | App | Integration |
 |---|---|---|
 | Folder | `caddy-mtls/` | `custom_components/caddy_mtls/` |
 | Identity | slug `caddy_mtls`, full ID `fdbe5e59_caddy_mtls` | domain `caddy_mtls` |
-| Version | `version:` in `caddy-mtls/config.yaml` | `version` in `manifest.json` |
+| Version | `version:` in `caddy-mtls/config.yaml` | `version` in `manifest.json`, the same number |
 | Installed by | the Supervisor's app store (this repository is an app repository: `repository.yaml`) | the Marketplace (`hacs.json`) |
-| Released by | a push to `main` with a new version (see below) | a GitHub release `v<version>` |
+| Reaches users | when the version is on `main` (the image follows, see below) | when the GitHub release `v<version>` of the same version exists |
 
 ```
 README.md  LICENSE  NOTICE  AGENTS.md
@@ -76,13 +77,58 @@ together with the synced copies. Dependabot leaves these pins alone.
 
 ## Releasing
 
-**App.** Raise `version:` in `caddy-mtls/config.yaml`, add the `CHANGELOG.md` entry, merge to
-`main`. Every change to the app needs a new version: a version that is in the registry is
-never pushed again. `publish.yml` starts when the whole CI of that push has passed (both
-architectures built, the image tests run), builds both architectures again and publishes
-`ghcr.io/linumiq/app-caddy-mtls:<version>` (and `latest`, and the per-arch images
-`ghcr.io/linumiq/{amd64,aarch64}-app-caddy-mtls`), signed with cosign. No tag and no GitHub
-release are needed.
+**One version number.** `version:` in `caddy-mtls/config.yaml` and `version` in
+`custom_components/caddy_mtls/manifest.json` are always equal (CI fails when they differ),
+and each version is a GitHub release `v<version>`. A change to either part raises both
+numbers: a fix to the integration alone is also a new app version, and a change to the app
+alone is also a new integration version. The reason is the Marketplace: it takes the newest
+GitHub release of the repository as the integration's version, whatever the tag is called, so
+the repository can have only one line of releases; and one number is what a user sees in the
+app store, in the Marketplace and on GitHub. The releases `v1.0.0` and `v1.0.1` are versions
+of the integration from before it took the app's number; they stay.
+
+**What a version costs users.** Every version reaches Marketplace users as an update of the
+integration, and Home Assistant then asks them for a restart; it reaches app users as an
+update of the app. Both happen also when that part did not change, so a version is cut for a
+change users should get, not for a trifle.
+
+The two parts are updated separately: the Supervisor's store updates the app, the Marketplace
+the integration, each when the user says so. One installation can therefore hold different
+versions of the two, and the answer of `GET /integration/v1/status` only grows ("App ↔
+integration" above).
+
+**The order of a release:**
+
+1. Raise both numbers to the same value and add the version's entry to
+   `caddy-mtls/CHANGELOG.md`: what changed in the app and what changed in the integration.
+   Every change to the app needs a new version: a version that is in the registry is never
+   pushed again. That holds for every file of `caddy-mtls/` except `DOCS.md`,
+   `CHANGELOG.md` and `README.md`, which the store reads from the repository and which are not
+   in the image, and the tests in `tests/`, which are neither in the image nor read by the
+   store: these can change without a new version.
+2. Merge to `main`. The store offers the app version from this moment. `publish.yml` starts
+   when the whole CI of that push has passed (both architectures built, the image tests run),
+   builds both architectures again and publishes `ghcr.io/linumiq/app-caddy-mtls:<version>`
+   (and `latest`, and the per-arch images `ghcr.io/linumiq/{amd64,aarch64}-app-caddy-mtls`),
+   signed with cosign.
+3. Check the images: an anonymous pull (`docker pull ghcr.io/linumiq/app-caddy-mtls:<version>`
+   while logged out of ghcr.io) and the signatures of the multi-arch and both per-arch images
+   ("Signatures" below).
+4. Push the tag `v<version>` on that commit of `main`, without a release
+   (`git push origin <commit>:refs/tags/v<version>`), and wait for the tag's two runs to pass:
+   CI, which runs only the integration's checks for a tag (the tag is `v<version>`, and
+   manifest and app name that version), and `validate.yml`. The tag comes first because users
+   cannot see it: the Marketplace reads GitHub releases only, never a bare tag, so a wrong tag
+   is deleted (`git push origin :refs/tags/v<version>`) before any user can see it. Never push
+   it before the images exist: a version whose images cannot be published (for example an
+   image that stayed unsigned) is not released; raise the version instead.
+5. Create the GitHub release from that tag (`gh release create v<version> --verify-tag`, or
+   "Choose a tag" with the existing tag in the web form), as a full release: the Marketplace
+   skips a draft, and a pre-release for every user who has not switched pre-releases on. Its
+   text says what changed in each part, as the `CHANGELOG.md` entry does. This release is what
+   the Marketplace installs.
+
+Details, and what to do when a step fails:
 
 - **The window.** The store offers the new version as soon as it is on `main`; its image
   follows when the CI and the second build have finished. An update tried in between fails
@@ -125,13 +171,6 @@ release are needed.
 - **Scheduled checks.** GitHub turns off `validate.yml`'s nightly run after 60 days without
   activity in the repository; turn it on again under Actions > Validate.
 
-**Integration.** Raise `version` in `custom_components/caddy_mtls/manifest.json` and merge to
-`main`. Before you create the release, check that the manifest's version on `main` is the
-tag you are about to create: the tag is `v<version>`. CI checks the tag only after the
-release exists, when the Marketplace can already see it: if it fails, delete the release and
-the tag at once, then release again with the right tag. Make a release only when the
-integration changed.
-
 ## Checks
 
 What CI runs (`ci.yml`, through ha-shared's `app-ci.yml` and `integration-ci.yml`), and how to
@@ -149,6 +188,10 @@ python -m pip install --require-hashes -r tests/requirements.txt
 ruff check custom_components tests
 ruff format --check custom_components tests
 python -m pytest tests
+
+# the one version number: CI fails unless both lines print the same version
+jq -r .version custom_components/caddy_mtls/manifest.json
+yq -r .version caddy-mtls/config.yaml
 
 # repository
 scripts/sync-shared.sh --check

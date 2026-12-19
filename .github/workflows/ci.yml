@@ -8,9 +8,14 @@ name: CI
 # by hand (`scripts/sync-shared.sh --check`, run by the app job, fails when
 # they differ).
 #
-# A tag v* (the integration's release) runs only the integration's checks,
-# including "the tag equals manifest.json's version". publish.yml starts
-# after this workflow succeeded for a push to main.
+# The product has one version number: the integration's checks fail when
+# manifest.json's version and caddy-mtls/config.yaml's differ. A tag v*
+# is pushed on the version's commit before its GitHub release exists: it
+# runs only the integration's checks, including "the tag equals
+# manifest.json's version", and the release, which the Marketplace installs
+# as the integration, is created from the tag once they and validate.yml
+# have passed. publish.yml starts after this workflow succeeded for a push
+# to main.
 
 on:
   push:
@@ -37,7 +42,7 @@ jobs:
     if: github.ref_type != 'tag'
     permissions:
       contents: read
-    uses: LinumIQ/ha-shared/.github/workflows/app-ci.yml@5bf2e1c11a3d7b9683b4ffcec4bfdd1dc22e9d0f # shared.lock
+    uses: LinumIQ/ha-shared/.github/workflows/app-ci.yml@82c4c08e6898b489706c52ea7cd55d990676d519 # shared.lock
     with:
       app: caddy-mtls
       # The panel tests are skipped without the panel's dependencies; here
@@ -55,6 +60,8 @@ jobs:
     name: Integration
     permissions:
       contents: read
-    uses: LinumIQ/ha-shared/.github/workflows/integration-ci.yml@5bf2e1c11a3d7b9683b4ffcec4bfdd1dc22e9d0f # shared.lock
+    uses: LinumIQ/ha-shared/.github/workflows/integration-ci.yml@82c4c08e6898b489706c52ea7cd55d990676d519 # shared.lock
     with:
       domain: caddy_mtls
+      # The app whose config.yaml carries the same version as manifest.json.
+      app: caddy-mtls

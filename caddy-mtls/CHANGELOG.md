@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+From 3.1.0 on, this file covers the app and the integration, which carry
+the same version number; the integration's earlier versions, 1.0.0 and
+1.0.1, are described in the repository's GitHub releases.
+
 ## [3.1.0] - 2026-12-18
 
 ### Changed
@@ -33,6 +37,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - At every start the app checks that each active client's bundle opens with
   its password and exports a missing or damaged one again from the client's
   key and certificate with the same password (one log line each).
+- **The integration carries the app's version number.** From this version
+  on, the integration **Caddy mTLS Proxy** has the same version as the app:
+  3.1.0 (before: 1.0.1). Its code is unchanged. The Marketplace offers it
+  as an update; after the update, Home Assistant asks for a restart. Each
+  version is a GitHub release `v<version>` of the repository from now on,
+  and the Marketplace offers each one as an update of the integration, also
+  when only the app changed.
 - **FastAPI 0.165.2** (was 0.163.2) and **uvicorn 0.55.0** (was 0.54.0), the
   web interface's framework and server: updated in the repository on
   2026-12-09, after 3.0.1 was published; 3.1.0 is the first image with them.
