@@ -164,7 +164,7 @@ async def test_setup_retries_when_the_supervisor_fails(
     hass: HomeAssistant, running_app: FakeSupervisor, config_entry: MockConfigEntry
 ) -> None:
     """A Supervisor that does not answer is retried later."""
-    running_app.failures["store.addon_info"] = SupervisorError("Supervisor restarts")
+    running_app.failures["addons.addon_info"] = SupervisorError("Supervisor restarts")
 
     await setup_entry(hass, config_entry)
 
@@ -197,7 +197,7 @@ async def test_supervisor_fails_while_running(
 ) -> None:
     """Without an answer from the Supervisor every entity is unavailable."""
     await setup_entry(hass, config_entry)
-    running_app.failures["store.addon_info"] = SupervisorError("Supervisor restarts")
+    running_app.failures["addons.addon_info"] = SupervisorError("Supervisor restarts")
 
     await poll(hass, config_entry)
 

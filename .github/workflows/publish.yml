@@ -61,7 +61,7 @@ jobs:
       contents: read
       packages: write
       id-token: write
-    uses: LinumIQ/ha-shared/.github/workflows/app-publish.yml@82c4c08e6898b489706c52ea7cd55d990676d519 # shared.lock
+    uses: LinumIQ/ha-shared/.github/workflows/app-publish.yml@99968d0ff02290d3004577c5c88118f4ac472cea # shared.lock
     with:
       app: caddy-mtls
       ref: ${{ github.event.workflow_run.head_sha || github.sha }}

@@ -25,6 +25,11 @@ ENTITIES = {
     ("sensor", "client_certificates"),
     ("sensor", "next_client_certificate_expiry"),
     ("sensor", "upstream"),
+    ("switch", "app"),
+    ("switch", "start_on_boot"),
+    ("switch", "watchdog"),
+    ("switch", "auto_update"),
+    ("switch", "show_in_sidebar"),
 }
 
 

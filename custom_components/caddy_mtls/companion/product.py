@@ -13,6 +13,13 @@ _APP_ID = re.compile(r"(?:[0-9a-f]{8}|local)_(?P<slug>.+)")
 # A release version: numbers separated by dots
 _RELEASE = re.compile(r"\d+(?:\.\d+)*")
 
+# The Caddy app's own rule for its domain option (init-caddy): a host name
+# without scheme, port or path; "*" for a wildcard certificate. The setup
+# checks a HOSTNAME start option with it, Configure an option whose
+# `OptionRule` names it.
+HOSTNAME_PATTERN = r"^[A-Za-z0-9*](?:[A-Za-z0-9.*_-]*[A-Za-z0-9])?$"
+EMAIL_PATTERN = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
+
 
 class OptionKind(StrEnum):
     """How the setup asks for an app option and checks the answer."""
@@ -27,6 +34,76 @@ class StartOption:
 
     key: str
     kind: OptionKind
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OptionRule:
+    """What Configure checks of an app option beyond its type.
+
+    The Supervisor's description of an option (its UI schema) has neither
+    the pattern of a `match(...)` option nor the range of a `port` option
+    (supervisor apps/options.py, `UiOptions`); the Supervisor checks them
+    only when the options are saved, in a message that need not name the
+    option. A rule gives the form an error at the field instead.
+    """
+
+    key: str
+    """The option's key in the app's config.yaml."""
+    pattern: str | None = None
+    """A regular expression each value must match as a whole: the
+    option's `match(...)` in config.yaml, or a rule the app checks itself."""
+    error: str | None = None
+    """The form error (options.error.<error>) for a value that does not
+    match `pattern`; given exactly when `pattern` is."""
+    port: bool = False
+    """The integer is a port: 1 to 65535."""
+
+    def __post_init__(self) -> None:
+        """Refuse a pattern without its error text, or an error without pattern."""
+        if (self.pattern is None) != (self.error is None):
+            msg = f"option {self.key!r}: give pattern and error together"
+            raise ValueError(msg)
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OptionSection:
+    """A section of Configure's form: app options that belong together."""
+
+    key: str
+    """Its key in the form and in options.step.init.sections."""
+    options: tuple[str, ...]
+    """The keys of its options, in the order the form shows them."""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class OptionsLayout:
+    """How Configure arranges the app's options.
+
+    The installed app decides which options there are (the UI schema of its
+    info); this decides where they go. An option of the app that is in no
+    section and not hidden goes to the section "more" under its own key; an
+    option arranged here that the installed app lacks is left out.
+    """
+
+    sections: tuple[OptionSection, ...] = ()
+    """The product's sections in their order; the first one is open."""
+    hidden: frozenset[str] = frozenset()
+    """Options that are never shown and always kept as they are."""
+    rules: tuple[OptionRule, ...] = ()
+    """Checks of single options (at most one rule per option)."""
+    startup_open: bool = False
+    """Show the section of the start-up settings open (for a short form)."""
+
+    def rule(self, key: str) -> OptionRule | None:
+        """Return the rule of an option, or None."""
+        return next((rule for rule in self.rules if rule.key == key), None)
+
+    def section_of(self, key: str) -> str | None:
+        """Return the key of the product's section that holds an option, or None."""
+        return next(
+            (section.key for section in self.sections if key in section.options),
+            None,
+        )
 
 
 def repository_id(url: str) -> str:
@@ -73,6 +150,9 @@ class Product:
     """Integration domain, also the app's discovery service name."""
     name: str
     """Name of the app and of the integration."""
+    panel_title: str
+    """Title of the app's sidebar entry: `panel_title` of its config.yaml
+    (the Supervisor takes the name for an app without one)."""
     repository_url: str
     """App repository, exactly as it is added to the Supervisor."""
     app_slug: str
@@ -91,6 +171,8 @@ class Product:
     """App options the setup asks for when one of them is empty."""
     redact_keys: frozenset[str] = frozenset()
     """Keys of the status payload that diagnostics leave out."""
+    options_layout: OptionsLayout = OptionsLayout()
+    """How Configure arranges the app's options."""
 
     @property
     def app_id(self) -> str:

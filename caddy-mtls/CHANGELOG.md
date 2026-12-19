@@ -9,6 +9,83 @@ From 3.1.0 on, this file covers the app and the integration, which carry
 the same version number; the integration's earlier versions, 1.0.0 and
 1.0.1, are described in the repository's GitHub releases.
 
+## [3.2.0] - 2026-12-19
+
+### Added
+
+- **Integration: five switches.** The service's page (**Settings > Devices
+  & services > Caddy mTLS Proxy**, then the service **Caddy mTLS Proxy**)
+  has them in its card **Configuration**: **App** starts and stops the app,
+  and **Start on boot**, **Watchdog**, **Auto update** and **Show in
+  sidebar** are the switches of the app's own page, with the same values.
+  With **Start on boot** on, the Supervisor starts the app when the host
+  starts; off, the app runs only once it is started. With **Watchdog** on,
+  the Supervisor restarts the app after a crash or when its health check
+  fails. As on the app's page, only administrators change them; an
+  automation can as well. A change made on the app's page shows within 30
+  seconds.
+- **Integration: Configure.** The cog **Configure** on the integration's
+  entry (**Settings > Devices & services > Caddy mTLS Proxy**) opens the
+  app's settings in one form, arranged in sections: **Domain and
+  certificate**, **Home Assistant behind the proxy**, **Client
+  certificates**, **Header authentication**, **Logs and certificate
+  checks**, the app's host ports under **Network** (empty: not published),
+  the four start settings under **Start and sidebar**, and, under **More
+  settings**, options of a newer app that this version of the integration
+  does not arrange yet. The form is built from the installed app's own
+  description of its options, so it offers what that app accepts. A value
+  the app would refuse at its start (a domain, an e-mail address, a client
+  or header name, a header key of 32 to 256 characters) gets its error
+  above its section, which opens; a value the app holds already and a
+  `!secret` reference are left to the Supervisor. Saving has the
+  Supervisor check the values first and saves nothing it refuses. With
+  **Restart the app after saving** (on by default, shown while the app
+  runs) the app restarts with changed options or ports (access to Home
+  Assistant through the proxy pauses meanwhile), and the dialog waits
+  until it runs again; if it does not, the dialog says so and points
+  to the app's log (a host port in use shows there). The app's own
+  **Configuration** tab stays and shows the same values. Configure, like
+  every integration's settings, is for administrators.
+
+### Changed
+
+- **Integration: the setup puts the web interface in the sidebar.** When
+  the setup installs the app itself, it switches on **Show in sidebar**, so
+  the web interface appears in the sidebar as **Caddy mTLS**; the
+  confirmation says so. The setup's closing text links to the web
+  interface (**Open the web interface**) and names **Visit** and
+  **Configure**. An app that was installed before is left as it is: the
+  setup only connects to it and does not change its sidebar setting.
+- **App: `cert_expiry_warn_days` is optional.** It no longer has a default
+  in the options: while it is not set, the app warns 30, 14, 7 and 1 days
+  before a certificate expires, as before; an installation that already
+  stored a list keeps it, and it works the same. Both monitoring options
+  have a name and a description on the app's **Configuration** tab now
+  (**Expiry Warning Days**, **Certificate Check Interval (Hours)**). That
+  tab still has no field for a list of numbers (Home Assistant's form shows
+  one number box): **Configure** on the integration has one (one number per
+  row), and the tab's **Edit in YAML** takes a list. DOCS.md, "Expiration
+  Notifications".
+- **What the update asks of you.** The Marketplace offers the integration's
+  update; after it, Home Assistant asks for a restart. The app's update
+  comes as usual through **Settings > Apps**. Existing installations keep
+  their settings, and **Show in sidebar** is not changed for them: switch
+  it on with the new switch if you want the sidebar entry.
+
+### Fixed
+
+- **Integration: no option values in the setup's error message.** When the
+  Supervisor refused the options in the setup's step for the domain and
+  the e-mail address, its message repeats the submitted options, the DNS
+  API token and the header key among them. The setup showed that message
+  in the dialog and wrote it to Home Assistant's log. The message is now
+  cut before the values, and the values of password options are removed
+  from what remains. The same holds for the setup's start: when the
+  Supervisor refuses to start the app because of its stored options (an
+  unknown `!secret` reference, a value the app no longer accepts), its
+  message lists all of them. Every message in **Configure** and of the
+  switches follows the same rule.
+
 ## [3.1.0] - 2026-12-18
 
 ### Changed

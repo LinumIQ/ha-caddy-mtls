@@ -4,11 +4,13 @@
 `user`: without a Supervisor abort; with the predecessor app installed (from
 any repository) abort; app not installed under the product's ID but a copy
 under another ID: name it and continue with it; no app at all: confirm, then
-add the repository and install the app (progress); options the app needs
-before its first start: a form; app not running: start it (progress); then
-wait for the app's discovery message (progress) and create the entry.
+add the repository, install the app and show it in the sidebar (progress);
+options the app needs before its first start: a form; app not running: start
+it (progress); then wait for the app's discovery message (progress) and
+create the entry.
 `hassio`: the app's own discovery message; confirm and create the entry.
 Which installed app counts as what: `Product.is_old_app`, `Product.is_copy`.
+Configure on the entry is the options flow (`options_flow`).
 """
 
 import asyncio
@@ -16,7 +18,7 @@ from collections.abc import Callable, Coroutine
 import re
 from typing import TYPE_CHECKING, Any, ClassVar, override
 
-from aiohasupervisor.models import AddonState as SupervisorAppState
+from aiohasupervisor.models import AddonsOptions, AddonState as SupervisorAppState
 import probatio
 
 from homeassistant.components.hassio import (
@@ -25,7 +27,13 @@ from homeassistant.components.hassio import (
     AddonManager,
     AddonState,
 )
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
+from homeassistant.core import callback
 from homeassistant.helpers.hassio import is_hassio
 from homeassistant.helpers.selector import (
     TextSelector,
@@ -36,16 +44,20 @@ from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 
 from . import const
 from .const import CONF_SLUG, LOGGER
-from .product import OptionKind, Product
+from .options_flow import CompanionOptionsFlow
+from .product import EMAIL_PATTERN, HOSTNAME_PATTERN, OptionKind, Product
 from .supervisor import (
     RUNNING_STATES,
     CompanionError,
     Discovery,
     async_add_repository,
     async_app_state,
+    async_configure_app,
     async_discovery_config,
     async_installed_apps,
     async_make_store_know_app,
+    async_set_app_options,
+    async_wait_for_start,
     find_copy,
     find_old_app,
     get_app_manager,
@@ -80,11 +92,18 @@ FORM_STEPS = ("confirm_install", "hassio_confirm", "use_app")
 OPTIONS_STEP = "app_options"
 # Placeholders only one form's texts use
 FOUND_APP_PLACEHOLDERS = ("found_app_name", "found_app_id")
+# The texts of the dialog that ends the setup (create_entry.<key>): the
+# frontend shows the one the entry names as its description, else "default"
+# (show-dialog-config-flow.ts, renderCreateEntryDescription). "in_sidebar":
+# this setup installed the app and put its web interface in the sidebar.
+ENTRY_TEXTS = ("default", "in_sidebar")
+# Placeholders only the closing texts use: the in-app path of the app's web
+# interface. A Markdown link to a path opens it inside Home Assistant; the
+# frontend's sanitizer empties homeassistant:// links in flow texts.
+ENTRY_PLACEHOLDERS = ("web_ui_path",)
 
-# The Caddy app's own rule for its domain option (init-caddy): a host name
-# without scheme, port or path; "*" for a wildcard certificate.
-_HOSTNAME = re.compile(r"^[A-Za-z0-9*](?:[A-Za-z0-9.*_-]*[A-Za-z0-9])?$")
-_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_HOSTNAME = re.compile(HOSTNAME_PATTERN)
+_EMAIL = re.compile(EMAIL_PATTERN)
 
 _SELECTORS = {
     OptionKind.HOSTNAME: TextSelector(
@@ -121,7 +140,19 @@ class CompanionConfigFlow(ConfigFlow):
         self._options: dict[str, Any] = {}
         self._discovery: Discovery | None = None
         self._failure: CompanionError | None = None
+        self._in_sidebar = False
         self._tasks: dict[str, asyncio.Task[Any]] = {}
+
+    @classmethod
+    @callback
+    def async_get_options_flow(cls, config_entry: ConfigEntry) -> OptionsFlow:
+        """Return Configure: the app's settings, saved through the Supervisor.
+
+        A class method instead of Core's static one, to hand the flow the
+        product; Core offers Configure because the method is overridden
+        (config_entries.py, `async_supports_options_flow`).
+        """
+        return CompanionOptionsFlow(cls.product)
 
     @override
     async def async_step_user(
@@ -212,11 +243,10 @@ class CompanionConfigFlow(ConfigFlow):
             if not errors:
                 try:
                     # Reads the app's current options and writes the merged set
-                    await self._manager().async_configure_addon(values)
-                except AddonError as err:
-                    return self._abort(
-                        CompanionError("set_options_failed", supervisor_message(err))
-                    )
+                    await async_configure_app(self.hass, self._slug, values)
+                except CompanionError as err:
+                    # Its detail holds no option value (options_message)
+                    return self._abort(err)
                 return await self.async_step_start_app()
         schema = probatio.Schema(
             {
@@ -304,6 +334,7 @@ class CompanionConfigFlow(ConfigFlow):
         product = self.product
         return {
             "app_name": product.name,
+            "panel_title": product.panel_title,
             "repository_url": product.repository_url,
             "docs_url": product.docs_url,
             "moving_url": product.moving_url,
@@ -326,12 +357,22 @@ class CompanionConfigFlow(ConfigFlow):
         )
 
     def _async_create_entry(self) -> ConfigFlowResult:
-        """Create the entry for the app and its status endpoint."""
+        """Create the entry for the app and its status endpoint.
+
+        The closing text tells where the app's web interface is: in the
+        sidebar if this setup put it there, else how to open it.
+        """
         if TYPE_CHECKING:
             assert self._discovery is not None
         return self.async_create_entry(
             title=self.product.name,
             data={CONF_SLUG: self._slug, **self._discovery.as_entry_data()},
+            description="in_sidebar" if self._in_sidebar else None,
+            # The panel Core registers for every app with a web interface
+            # (hassio/__init__.py, panel "app"; the frontend's ha-panel-app)
+            description_placeholders=self._placeholders(
+                web_ui_path=f"/app/{self._slug}"
+            ),
         )
 
     async def _async_continue_with(self, info: AddonInfo) -> ConfigFlowResult:
@@ -415,8 +456,31 @@ class CompanionConfigFlow(ConfigFlow):
                 self.product.name,
                 supervisor_message(err),
             )
-            return info
+        await self._async_show_in_sidebar()
         return await self._async_app_info()
+
+    async def _async_show_in_sidebar(self) -> None:
+        """Give the app's web interface its sidebar entry, as confirm_install says.
+
+        A fresh installation has none (supervisor apps/validate.py,
+        `ingress_panel` defaults to false). Only the path that installs the
+        app does this: an app that was installed before keeps its user's
+        choice. A refusal costs only the entry.
+        """
+        try:
+            await async_set_app_options(
+                self.hass, self._slug, AddonsOptions(ingress_panel=True)
+            )
+        except CompanionError as err:
+            LOGGER.warning(
+                "The web interface of the %s app could not be added to the "
+                "sidebar; the switch Show in sidebar on the service's page adds "
+                "it: %s",
+                self.product.name,
+                err.detail,
+            )
+            return
+        self._in_sidebar = True
 
     async def _async_start(self) -> None:
         """Start the app; the Supervisor answers once the app has started.
@@ -432,42 +496,20 @@ class CompanionConfigFlow(ConfigFlow):
             await self._manager().async_schedule_start_addon()
         except AddonError as err:
             if not is_timeout(err):
-                raise CompanionError("start_failed", supervisor_message(err)) from err
+                # Not chained: a start that is refused for the stored options
+                # answers with all of them (supervisor_message)
+                raise CompanionError("start_failed", supervisor_message(err)) from None
             LOGGER.info(
                 "The %s app takes longer than a minute to start; waiting for it",
                 self.product.name,
             )
-            await self._async_wait_for_start(
-                started_at + const.START_LIMIT,
+            await async_wait_for_start(
+                self.hass,
+                self._slug,
+                started_at=started_at,
+                limit=const.START_LIMIT,
                 fresh=before is not SupervisorAppState.ERROR,
             )
-
-    async def _async_wait_for_start(self, deadline: float, *, fresh: bool) -> None:
-        """Wait until the app runs; fail once it cannot, or at the deadline.
-
-        Until the deadline a stopped app counts as "still starting": the
-        Supervisor may not have created the app's container yet.
-        """
-        while (state := await async_app_state(self.hass, self._slug)) is not None:
-            if state is SupervisorAppState.STARTED:
-                return
-            if state is not SupervisorAppState.ERROR:
-                fresh = True
-            elif fresh:
-                raise CompanionError(
-                    "start_failed", "the Supervisor reports the app in the state error"
-                )
-            if self.hass.loop.time() >= deadline:
-                if state is SupervisorAppState.STARTUP:
-                    # Its container runs, its health check has not passed
-                    raise CompanionError("still_starting")
-                raise CompanionError(
-                    "start_failed",
-                    f"the app does not run {const.START_LIMIT} seconds after its "
-                    f"start (state: {state})",
-                )
-            await asyncio.sleep(const.POLL_INTERVAL)
-        raise CompanionError("start_failed", "the app is no longer installed")
 
     async def _async_wait_for_discovery(self) -> Discovery:
         """Poll for the app's discovery message for up to a minute."""

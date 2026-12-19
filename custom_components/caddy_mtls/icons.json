@@ -30,6 +30,23 @@
           "unreachable": "mdi:close-network-outline"
         }
       }
+    },
+    "switch": {
+      "app": {
+        "default": "mdi:power"
+      },
+      "auto_update": {
+        "default": "mdi:update"
+      },
+      "show_in_sidebar": {
+        "default": "mdi:page-layout-sidebar-left"
+      },
+      "start_on_boot": {
+        "default": "mdi:restart"
+      },
+      "watchdog": {
+        "default": "mdi:heart-pulse"
+      }
     }
   }
 }

@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Callable
 import importlib
+import logging
 from typing import Any
 
 from aiohasupervisor import (
@@ -63,6 +64,22 @@ WRITES = {
 }
 
 
+# The setup that installs the app shows it in the sidebar, before its start
+SIDEBAR_WRITE = ("addons.set_addon_options", PRODUCT.app_id, {"ingress_panel": True})
+# The options form's write, where the product asks for options
+OPTIONS_WRITES = (
+    [
+        (
+            "addons.set_addon_options",
+            PRODUCT.app_id,
+            {"options": INSTALL_OPTIONS | FORM_OPTIONS},
+        )
+    ]
+    if FORM_OPTIONS
+    else []
+)
+
+
 def writes(supervisor: FakeSupervisor) -> list[tuple[Any, ...]]:
     """Return the calls that changed something, in order."""
     return [call for call in supervisor.calls if call[0] in WRITES]
@@ -107,15 +124,22 @@ async def answer_options(hass: HomeAssistant, result: Any) -> Any:
     return await submit(hass, result, FORM_OPTIONS)
 
 
-def assert_entry_created(result: Any, data: dict[str, Any] = ENTRY_DATA) -> None:
-    """Check the entry the flow created."""
+def assert_entry_created(
+    result: Any, data: dict[str, Any] = ENTRY_DATA, *, in_sidebar: bool = False
+) -> None:
+    """Check the entry the flow created and the text that closes the dialog.
+
+    The dialog shows create_entry.in_sidebar when this setup installed the
+    app and put it in the sidebar, else create_entry.default (no description).
+    """
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == PRODUCT.name
     assert result["data"] == data
     assert result["result"].unique_id == DOMAIN
-    # The dialog then shows the text create_entry.default, with no placeholders
-    assert result["description"] is None
-    assert result["description_placeholders"] is None
+    assert result["description"] == ("in_sidebar" if in_sidebar else None)
+    placeholders = result["description_placeholders"]
+    assert placeholders["web_ui_path"] == f"/app/{data['slug']}"
+    assert placeholders["panel_title"] == PRODUCT.panel_title
 
 
 def assert_aborted(result: Any, reason: str, error: str | None = None) -> None:
@@ -146,19 +170,39 @@ async def test_installs_and_starts_the_app_after_confirmation(
     result = await finish_progress(hass, result, "start_app")
     result = await finish_progress(hass, result, "wait_for_app")
 
-    assert_entry_created(result)
-    expected_options = (
-        [("addons.set_addon_options", PRODUCT.app_id, INSTALL_OPTIONS | FORM_OPTIONS)]
-        if FORM_OPTIONS
-        else []
-    )
+    assert_entry_created(result, in_sidebar=True)
     assert writes(supervisor) == [
         ("store.add_repository", PRODUCT.repository_url),
         ("store.install_addon", PRODUCT.app_id),
-        *expected_options,
+        SIDEBAR_WRITE,
+        *OPTIONS_WRITES,
         ("addons.start_addon", PRODUCT.app_id),
     ]
+    assert supervisor.apps[PRODUCT.app_id].ingress_panel is True
     assert TOKEN not in caplog.text
+
+
+async def test_sidebar_refused(
+    hass: HomeAssistant, supervisor: FakeSupervisor, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A refused sidebar entry costs only the entry: the setup goes on.
+
+    The closing text is then the one that says how to open the web interface.
+    """
+    supervisor.refusals["ingress_panel"] = SupervisorError("Supervisor restarts")
+
+    result = await submit(hass, await start_user_flow(hass), {})
+    result = await finish_progress(hass, result, "install_app")
+    result = await answer_options(hass, result)
+    result = await finish_progress(hass, result, "start_app")
+    result = await finish_progress(hass, result, "wait_for_app")
+
+    assert_entry_created(result)
+    assert SIDEBAR_WRITE in writes(supervisor)
+    assert supervisor.apps[PRODUCT.app_id].ingress_panel is False
+    assert supervisor.apps[PRODUCT.app_id].started
+    assert "could not be added to the sidebar" in caplog.text
+    assert "Supervisor restarts" in caplog.text
 
 
 async def test_repository_added_before(
@@ -174,7 +218,7 @@ async def test_repository_added_before(
     result = await finish_progress(hass, result, "start_app")
     result = await finish_progress(hass, result, "wait_for_app")
 
-    assert_entry_created(result)
+    assert_entry_created(result, in_sidebar=True)
     assert ("store.add_repository", PRODUCT.repository_url) in supervisor.calls
     assert "store.reload" not in supervisor.names()
 
@@ -296,7 +340,9 @@ async def test_installation_that_ran_already(
     result = await finish_progress(hass, result, "start_app")
     result = await finish_progress(hass, result, "wait_for_app")
 
-    assert_entry_created(result)
+    # The setup confirmed an installation: the app goes into the sidebar
+    assert_entry_created(result, in_sidebar=True)
+    assert SIDEBAR_WRITE in writes(supervisor)
 
 
 async def test_store_reload_fails(
@@ -342,13 +388,6 @@ async def test_closing_the_dialog_cancels_the_background_job(
 
 # Loop rounds that let cancellations and queued requests take effect
 LOOP_ROUNDS = 50
-
-# The options form's write, where the product asks for options
-OPTIONS_WRITES = (
-    [("addons.set_addon_options", PRODUCT.app_id, INSTALL_OPTIONS | FORM_OPTIONS)]
-    if FORM_OPTIONS
-    else []
-)
 
 
 class SupervisorInstallJobs:
@@ -479,6 +518,7 @@ async def test_browser_gone_during_the_download(
     assert writes(supervisor) == [
         ("store.add_repository", PRODUCT.repository_url),
         ("store.install_addon", PRODUCT.app_id),
+        SIDEBAR_WRITE,
     ]
     assert not supervisor.apps[PRODUCT.app_id].started
     assert hass.config_entries.async_entries(DOMAIN) == []
@@ -488,10 +528,13 @@ async def test_browser_gone_during_the_download(
     result = await finish_progress(hass, result, "start_app")
     result = await finish_progress(hass, result, "wait_for_app")
 
+    # The second setup found the app installed: the text for an app that was
+    # there before, although the first setup put it in the sidebar
     assert_entry_created(result)
     assert writes(supervisor) == [
         ("store.add_repository", PRODUCT.repository_url),
         ("store.install_addon", PRODUCT.app_id),
+        SIDEBAR_WRITE,
         *OPTIONS_WRITES,
         ("addons.start_addon", PRODUCT.app_id),
     ]
@@ -558,12 +601,15 @@ async def test_second_setup_while_the_download_runs(
     second = await finish_progress(hass, second, "start_app")
     second = await finish_progress(hass, second, "wait_for_app")
 
-    assert_entry_created(second)
+    assert_entry_created(second, in_sidebar=True)
     assert install.jobs == ["installed"]
     assert writes(supervisor) == [
         ("store.add_repository", PRODUCT.repository_url),
         ("store.install_addon", PRODUCT.app_id),
         ("store.add_repository", PRODUCT.repository_url),
+        # Both setups waited for the one download, both show the app
+        SIDEBAR_WRITE,
+        SIDEBAR_WRITE,
         *OPTIONS_WRITES,
         ("addons.start_addon", PRODUCT.app_id),
     ]
@@ -604,7 +650,7 @@ async def test_dialog_closed_during_the_download(
     second = await finish_progress(hass, second, "start_app")
     second = await finish_progress(hass, second, "wait_for_app")
 
-    assert_entry_created(second)
+    assert_entry_created(second, in_sidebar=True)
     assert install.answers == ["cancelled", "already installed"]
     assert install.jobs == ["installed", "already installed"]
     assert writes(supervisor) == [
@@ -612,6 +658,7 @@ async def test_dialog_closed_during_the_download(
         ("store.install_addon", PRODUCT.app_id),
         ("store.add_repository", PRODUCT.repository_url),
         ("store.install_addon", PRODUCT.app_id),
+        SIDEBAR_WRITE,
         *OPTIONS_WRITES,
         ("addons.start_addon", PRODUCT.app_id),
     ]
@@ -692,6 +739,29 @@ async def test_start_fails(hass: HomeAssistant, supervisor: FakeSupervisor) -> N
 
     assert_aborted(result, "start_failed", "Port 443 is in use")
     assert PRODUCT.app_id in supervisor.apps
+
+
+async def test_start_refused_shows_no_option_value(
+    hass: HomeAssistant, supervisor: FakeSupervisor, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A start refused for the stored options: no value in the abort or the log.
+
+    The Supervisor's start checks the stored options first and answers a
+    refusal with all of them (". Got {...}").
+    """
+    caplog.set_level(logging.DEBUG)
+    value = "header-key-0123456789-abcdefghijklmnopq"
+    refusal = f"App {PRODUCT.app_id} has invalid options: Unknown secret 'header_key'"
+    supervisor.install(PRODUCT.app_id, **FORM_OPTIONS)
+    supervisor.failures["addons.start_addon"] = SupervisorError(
+        f"{refusal}. Got {{'header_auth_key': '{value}'}}"
+    )
+
+    result = await finish_progress(hass, await start_user_flow(hass), "start_app")
+
+    assert_aborted(result, "start_failed", refusal)
+    assert value not in str(result["description_placeholders"])
+    assert value not in caplog.text
 
 
 async def test_slow_start_is_waited_for(
@@ -844,12 +914,16 @@ async def test_waits_while_the_app_is_starting(
     assert_entry_created(result)
 
 
-@pytest.mark.usefixtures("running_app")
-async def test_running_app_is_added_at_once(hass: HomeAssistant) -> None:
+async def test_running_app_is_added_at_once(
+    hass: HomeAssistant, running_app: FakeSupervisor
+) -> None:
     """A running app that announced itself needs no further step."""
     result = await start_user_flow(hass)
 
     assert_entry_created(result)
+    # An app installed before keeps its user's sidebar choice
+    assert "addons.set_addon_options" not in running_app.names()
+    assert running_app.apps[PRODUCT.app_id].ingress_panel is False
 
 
 async def test_waits_for_the_announcement(
@@ -1209,8 +1283,9 @@ async def start_discovery_flow(hass: HomeAssistant, info: Any) -> Any:
 
 
 @pytest.mark.parametrize("slug", [PRODUCT.app_id, LOCAL_COPY, GIT_COPY])
-@pytest.mark.usefixtures("running_app")
-async def test_discovery_asks_and_adds(hass: HomeAssistant, slug: str) -> None:
+async def test_discovery_asks_and_adds(
+    hass: HomeAssistant, running_app: FakeSupervisor, slug: str
+) -> None:
     """The app's own announcement, also from a local copy, offers the entry."""
     result = await start_discovery_flow(hass, discovery_info(slug))
 
@@ -1223,6 +1298,7 @@ async def test_discovery_asks_and_adds(hass: HomeAssistant, slug: str) -> None:
     result = await submit(hass, result, {})
 
     assert_entry_created(result, {**ENTRY_DATA, "slug": slug})
+    assert "addons.set_addon_options" not in running_app.names()
 
 
 @pytest.mark.parametrize(

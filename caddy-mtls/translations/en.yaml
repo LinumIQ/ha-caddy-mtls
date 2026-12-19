@@ -157,6 +157,23 @@ configuration:
       the key gets as far as Home Assistant's login page; a visitor with
       neither a certificate nor the key gets 403 Forbidden.
 
+  cert_expiry_warn_days:
+    name: Expiry Warning Days
+    description: >-
+      Days before a certificate expires at which the app raises a
+      notification in Home Assistant, at most once per day value and
+      certificate. Whole numbers from 1 to 365. Not set (default): 30, 14,
+      7 and 1.
+      This page shows a list of numbers as one field and cannot set it:
+      use Configure on the Caddy mTLS Proxy integration, or Edit in YAML in
+      this page's menu.
+
+  cert_check_interval_hours:
+    name: Certificate Check Interval (Hours)
+    description: >-
+      How often the app reads its certificates, updates their expiry
+      sensors and checks the warning days. 1 to 168 hours. Default: 6.
+
 network:
   80/tcp: >-
     HTTP (Let's Encrypt HTTP-01, CRL, redirect to HTTPS).

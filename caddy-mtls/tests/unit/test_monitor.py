@@ -16,6 +16,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -154,6 +155,75 @@ class CrossedThresholdTest(unittest.TestCase):
             self.assertEqual(monitor._crossed_threshold(59, None), 60)
             self.assertIsNone(monitor._crossed_threshold(59, 60))
             self.assertIsNone(monitor._crossed_threshold(61, None))
+
+
+#: The s6 service that starts the monitor (in the repository and in the image).
+RUN_SCRIPT = CERT_MGR.parents[2] / "etc" / "s6-overlay" / "s6-rc.d" / "cert-monitor" / "run"
+#: The app's folder (config.yaml); none next to an installed monitor
+#: (/usr/lib/cert-mgr has three parents).
+APP_DIR = CERT_MGR.parents[3] if len(CERT_MGR.parents) > 3 else None
+
+
+def block_of(text: str, key: str) -> list[str]:
+    """The lines of a top-level block of config.yaml (``options:``, ``schema:``)."""
+    lines = text.splitlines()
+    start = lines.index(f"{key}:") + 1
+    block = []
+    for line in lines[start:]:
+        if line and not line.startswith((" ", "#")):
+            break
+        block.append(line)
+    return block
+
+
+@unittest.skipIf(shutil.which("jq") is None, "jq not installed")
+class WarnDaysOptionTest(unittest.TestCase):
+    """cert_expiry_warn_days is optional: the run script's jq line gives the
+    monitor 30, 14, 7 and 1 while it is not set, and an empty list none."""
+
+    def thresholds_of(self, options: dict) -> list[int]:
+        """THRESHOLDS of a monitor started by the run script with these
+        options: its jq filter, run as bashio::jq runs it (bashio 0.19.0,
+        lib/jq.sh: jq --raw-output -c -M <filter> <file>), then a fresh
+        interpreter that imports monitor.py with the result."""
+        match = re.search(r"""bashio::jq '/data/options\.json' '([^']*cert_expiry_warn_days[^']*)'""",
+                          RUN_SCRIPT.read_text())
+        self.assertIsNotNone(match, f"no jq line for cert_expiry_warn_days in {RUN_SCRIPT}")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "options.json"
+            path.write_text(json.dumps(options))
+            done = subprocess.run(["jq", "--raw-output", "-c", "-M", match.group(1), str(path)],
+                                  capture_output=True, text=True, timeout=30, check=True)
+        # "$(...)" drops the trailing line break
+        env = {**os.environ, "CERT_EXPIRY_WARN_DAYS": done.stdout.rstrip("\n"), "PYTHONDONTWRITEBYTECODE": "1"}
+        done = subprocess.run([sys.executable, "-B", "-c", "import json, monitor; print(json.dumps(monitor.THRESHOLDS))"],
+                              cwd=CERT_MGR, env=env, capture_output=True, text=True, timeout=60, check=True)
+        return json.loads(done.stdout.strip().splitlines()[-1])
+
+    def test_not_set(self) -> None:
+        self.assertEqual(self.thresholds_of({"cert_check_interval_hours": 6}), [30, 14, 7, 1])
+
+    def test_set(self) -> None:
+        self.assertEqual(self.thresholds_of({"cert_expiry_warn_days": [3, 60, 14]}), [60, 14, 3])
+
+    def test_empty_list_turns_the_warnings_off(self) -> None:
+        self.assertEqual(self.thresholds_of({"cert_expiry_warn_days": []}), [])
+        with mock.patch.object(monitor, "THRESHOLDS", []):
+            for days_left in (400, 30, 1, 0, -3):
+                self.assertIsNone(monitor._crossed_threshold(days_left, None))
+
+    def test_config_yaml_has_no_default_and_an_optional_element(self) -> None:
+        """A default in options: could never be removed; a required element
+        would make the option required (Supervisor apps/options.py,
+        _check_missing_options)."""
+        if APP_DIR is None or not (APP_DIR / "config.yaml").is_file():
+            self.skipTest("config.yaml not next to the monitor (installed copy)")
+        text = (APP_DIR / "config.yaml").read_text()
+        self.assertFalse([line for line in block_of(text, "options")
+                          if line.strip().startswith("cert_expiry_warn_days:")])
+        schema = [line.strip() for line in block_of(text, "schema") if line.strip() and not line.strip().startswith("#")]
+        index = schema.index("cert_expiry_warn_days:")
+        self.assertEqual(schema[index + 1], '- "int(1,365)?"')
 
 
 def iso(days: float) -> str:

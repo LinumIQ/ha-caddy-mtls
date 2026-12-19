@@ -8,6 +8,7 @@ from homeassistant.components.diagnostics import REDACTED, async_redact_data
 from homeassistant.const import CONF_TOKEN
 
 from .coordinator import CompanionConfigEntry
+from .supervisor import APP_SETTINGS
 
 
 def _scrub(text: Any, values: Collection[str]) -> Any:
@@ -33,7 +34,11 @@ def _redact_status(status: Mapping[str, Any], keys: Collection[str]) -> dict[str
 
 
 def companion_diagnostics(entry: CompanionConfigEntry) -> dict[str, Any]:
-    """Return the entry without its token, the app's state and the last status."""
+    """Return the entry without its token, the app's state and the last status.
+
+    The app's settings are there, its options are not: they hold secrets, and
+    the coordinator does not keep them.
+    """
     coordinator = entry.runtime_data
     data = coordinator.data
     last_status = coordinator.last_status
@@ -41,8 +46,10 @@ def companion_diagnostics(entry: CompanionConfigEntry) -> dict[str, Any]:
         "entry": async_redact_data(entry.as_dict(), {CONF_TOKEN}),
         "app": {
             "slug": coordinator.slug,
+            "installed": data.installed,
             "running": data.running,
             "version": data.version,
+            **{key: data.settings.get(key) for key in APP_SETTINGS},
         },
         "last_update_success": coordinator.last_update_success,
         "status_available": data.status is not None,

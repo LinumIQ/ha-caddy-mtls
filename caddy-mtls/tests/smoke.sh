@@ -306,7 +306,8 @@ show_log_on_failure() {
 # OPT_CLIENT_NAMES / OPT_LOG_LEVEL / OPT_ACCESS_LOG / OPT_FORWARDED;
 # header_auth_name from OPT_HEADER_NAME and header_auth_key from the FILE
 # OPT_HEADER_KEY_FILE (exactly its bytes; the key never goes on a command
-# line), each left out when empty)
+# line), each left out when empty; cert_expiry_warn_days is never set, as in
+# a fresh installation: the monitor then uses 30, 14, 7 and 1)
 OPT_CLIENT_NAMES='["alice", "bob"]'
 OPT_LOG_LEVEL=info
 OPT_ACCESS_LOG=false
@@ -327,7 +328,7 @@ options() {
         client_names: $names,
         acme_dns_provider: $provider, dns_api_token: $token,
         log_level: $level, access_log: $access, forwarded_headers: $forwarded,
-        cert_expiry_warn_days: [30, 14, 7, 1], cert_check_interval_hours: 6}
+        cert_check_interval_hours: 6}
         + (if $uport == "" then {} else {upstream_port: ($uport | tonumber)} end)
         + (if $hname == "" then {} else {header_auth_name: $hname} end)
         + (if $hkey == "" then {} else {header_auth_key: $hkey} end)'
@@ -843,6 +844,8 @@ check "panel: no /openapi.json (FastAPI schema) -> 404" \
 
 # --- logs ---------------------------------------------------------------------------
 check "main: cert-monitor started" logs_contain "cert-monitor starting"
+check "main: cert-monitor warns at 30, 14, 7 and 1 days without cert_expiry_warn_days" \
+    logs_contain "thresholds=[30, 14, 7, 1]"
 collect_passwords
 # alice 3 (start, Regenerate, Regenerate CA), bob 1, carol 2, erin 1, frank 1.
 check "main: every certificate got a password of its own (8 different), none of them in the log" eval '

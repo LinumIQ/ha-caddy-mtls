@@ -19,7 +19,7 @@ A Home Assistant app that provides a Caddy reverse proxy with mutual TLS (mTLS) 
 - 👥 **Multiple Users** - Generate individual certificates for each user/device
 - 🔏 **A password per certificate** (since 3.1.0) - every certificate bundle (`.p12`) has a random password of its own, shown on the client's card in the web interface
 - 🏠 **Home Assistant Native** - Full integration with HA app system
-- 🧭 **Companion integration** (optional, since 3.0.0) - the integration **Caddy mTLS Proxy** installs the app and shows its state in Home Assistant, read from a status endpoint that only Home Assistant can reach (with a token) and that carries no secret
+- 🧭 **Companion integration** (optional, since 3.0.0) - the integration **Caddy mTLS Proxy** installs the app and shows its state in Home Assistant, read from a status endpoint that only Home Assistant can reach (with a token) and that carries no secret; since 3.2.0 its switches and its **Configure** dialog hold the app's start settings and options (see [DOCS.md](DOCS.md#the-integrations-switches-and-configure))
 
 ## Quick Start
 
@@ -35,11 +35,12 @@ integration is added last.
 install the integration **Caddy mTLS Proxy** from the Marketplace. Home
 Assistant then opens its setup (if it does not: restart Home Assistant if it
 asks you to, then add the integration under Settings > Devices & services).
-It installs the app, asks for the domain and the e-mail address the app
-cannot start without, and starts it; set further options on the app's page
-(Configuration). As long as the repository is not in the Marketplace's
-catalog, the Marketplace offers to add it as a custom repository (needs a
-connected GitHub account).
+It installs the app, puts its web interface in the sidebar (**Caddy
+mTLS**), asks for the domain and the e-mail address the app cannot start
+without, and starts it; set further options with **Configure** on the
+integration's entry or on the app's page (Configuration). As long as the
+repository is not in the Marketplace's catalog, the Marketplace offers to
+add it as a custom repository (needs a connected GitHub account).
 
 [![Open the repository in the Marketplace of your Home Assistant.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=LinumIQ&repository=ha-caddy-mtls&category=integration)
 

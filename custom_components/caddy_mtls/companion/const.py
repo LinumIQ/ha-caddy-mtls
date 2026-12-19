@@ -32,6 +32,11 @@ REPOSITORY_ROUNDS = 30
 # (supervisor apps/app.py, STARTUP_TIMEOUT); its client gives up after 60 s.
 # Counted from the start call, with a margin for creating the container.
 START_LIMIT = 120 + 30
+# A restart stops the app first: the Supervisor waits up to the app's
+# `timeout` (60 s for both apps' config.yaml) before it kills the container,
+# then starts it as above. Its client does not stop waiting for the answer
+# (aiohasupervisor addons.py, `restart_addon` without a timeout).
+RESTART_LIMIT = 60 + START_LIMIT
 
 # Limits of the status payload (DESIGN 7.2) the integration enforces as well.
 MAX_MESSAGES = 5

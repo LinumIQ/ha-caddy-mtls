@@ -6,7 +6,10 @@ whichever of the two uses a check today.
 
 import importlib
 
+from aiohasupervisor import SupervisorBadRequestError
 import pytest
+
+from homeassistant.components.hassio import AddonError
 
 from .const import COMPONENT
 
@@ -14,6 +17,7 @@ const = importlib.import_module(f"{COMPONENT}.companion.const")
 flow = importlib.import_module(f"{COMPONENT}.companion.flow")
 payload = importlib.import_module(f"{COMPONENT}.companion.payload")
 product = importlib.import_module(f"{COMPONENT}.companion.product")
+supervisor = importlib.import_module(f"{COMPONENT}.companion.supervisor")
 OptionKind = product.OptionKind
 
 
@@ -22,6 +26,7 @@ def _product(app_slug: str, old_slug: str) -> object:
     return product.Product(
         domain=app_slug,
         name="Example",
+        panel_title="Example",
         repository_url="https://github.com/example/new-repository",
         app_slug=app_slug,
         app_folder="app",
@@ -143,3 +148,74 @@ def test_timestamp_needs_an_offset(value: object, valid: bool) -> None:
 def test_start_option_check(kind: object, value: object, expected: str | None) -> None:
     """The values the options form accepts before the app's first start."""
     assert flow._check_option(kind, value) == expected
+
+
+# An app's UI schema with password options of every shape the Supervisor
+# describes: single, a list, inside a nested set and a list of nested sets
+SCHEMA = [
+    {"name": "user", "required": True, "type": "string"},
+    {"name": "key", "optional": True, "type": "string", "format": "password"},
+    {
+        "name": "keys",
+        "required": True,
+        "type": "string",
+        "format": "password",
+        "multiple": True,
+    },
+    {
+        "name": "server",
+        "type": "schema",
+        "optional": True,
+        "multiple": False,
+        "schema": [{"name": "secret", "required": True, "format": "password"}],
+    },
+    {
+        "name": "accounts",
+        "type": "schema",
+        "optional": True,
+        "multiple": True,
+        "schema": [
+            {"name": "name", "required": True, "type": "string"},
+            {"name": "password", "required": True, "format": "password"},
+        ],
+    },
+]
+SENT = {
+    "user": "alice",
+    "key": "key-secret",
+    "keys": ["first-secret", "second-secret"],
+    "server": {"secret": "server-secret"},
+    "accounts": [{"name": "bob", "password": "nested-secret"}],
+}
+
+
+def test_options_message_ends_before_the_refused_set() -> None:
+    """The message is cut before ". Got " and the set the Supervisor checked."""
+    err = SupervisorBadRequestError(
+        "App x has invalid options: Missing required option 'user' in A (x). "
+        f"Got {SENT!r}\nexpected str. Got {SENT!r}"
+    )
+
+    assert (
+        supervisor.options_message(err, SCHEMA, SENT)
+        == "App x has invalid options: Missing required option 'user' in A (x)"
+    )
+    # Also without a schema, and through Core's AddonError
+    wrapped = AddonError("Failed to set the A app options")
+    wrapped.__cause__ = err
+    assert supervisor.options_message(wrapped, None) == (
+        "App x has invalid options: Missing required option 'user' in A (x)"
+    )
+
+
+def test_options_message_hides_every_password() -> None:
+    """Password values of the sent and of the stored set are replaced anywhere."""
+    stored = {"key": "stored-key-secret", "keys": []}
+    err = SupervisorBadRequestError(
+        "key-secret first-secret second-secret server-secret nested-secret "
+        "stored-key-secret alice bob"
+    )
+
+    assert supervisor.options_message(err, SCHEMA, SENT, stored) == (
+        "[hidden] [hidden] [hidden] [hidden] [hidden] [hidden] alice bob"
+    )

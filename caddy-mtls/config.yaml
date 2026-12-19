@@ -3,7 +3,7 @@
 # https://contributors.home-assistant.io/apps/reference/configuration/
 
 name: "Caddy mTLS Proxy"
-version: "3.1.0"
+version: "3.2.0"
 slug: "caddy_mtls"
 description: >-
   Caddy reverse proxy with mutual TLS (mTLS) client certificate authentication
@@ -101,11 +101,11 @@ options:
   forwarded_headers: "auto"
   header_auth_name: "X-Custom-PSK"
   header_auth_key: ""
-  cert_expiry_warn_days:
-    - 30
-    - 14
-    - 7
-    - 1
+  # No cert_expiry_warn_days here: it is optional, and while it is not set
+  # the cert-monitor service warns at 30, 14, 7 and 1 days. A default here
+  # could never be removed (the Supervisor merges the stored options over
+  # these), and the app's Configuration tab, which has no field for a list
+  # of numbers, would always show it as one empty field.
   cert_check_interval_hours: 6
 
 # Schema for options validation
@@ -138,8 +138,10 @@ schema:
   # character set of the key, reserved header names).
   header_auth_name: "match(^[A-Za-z][A-Za-z0-9-]{0,63}$)?"
   header_auth_key: password?
+  # Optional: the Supervisor takes a list's optionality from its element.
+  # An empty list turns the expiry notifications off.
   cert_expiry_warn_days:
-    - int(1,365)
+    - "int(1,365)?"
   cert_check_interval_hours: int(1,168)
 
 # Seconds Supervisor waits after SIGTERM before it kills the container on a

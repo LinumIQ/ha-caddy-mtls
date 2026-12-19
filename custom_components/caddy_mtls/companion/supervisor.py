@@ -10,7 +10,7 @@ never sees or sends the Supervisor token itself.
 """
 
 import asyncio
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 import re
 from typing import Any
@@ -21,8 +21,11 @@ from aiohasupervisor import (
     SupervisorNotFoundError,
 )
 from aiohasupervisor.models import (
+    AddonBoot,
+    AddonsOptions,
     AddonState as SupervisorAppState,
     InstalledAddon,
+    InstalledAddonComplete,
     StoreAddRepository,
 )
 
@@ -50,6 +53,59 @@ _HOST = re.compile(
 )
 _TOKEN = re.compile(r"^[A-Za-z0-9_-]{16,512}$")
 _MAX_PORT = 65535
+
+# voluptuous' humanize_error ends a message with ". Got " and the repr of the
+# data it checked: for the Supervisor's options check that is the whole set
+# of options, passwords included (supervisor api/apps.py, `options` and
+# `options_validate`; voluptuous humanize.py)
+_GOT = ". Got "
+# What a password value in a message is replaced with
+HIDDEN = "[hidden]"
+
+
+@dataclass(frozen=True, slots=True)
+class AppSetting:
+    """A switch of the app's page (Settings > Apps > the app).
+
+    Its value in the app's info (None: the app does not have it), and the
+    field of the Supervisor's options call that sets it, with the field's
+    values for on and off.
+    """
+
+    value: Callable[[InstalledAddonComplete], bool | None]
+    field: str
+    on: Any = True
+    off: Any = False
+
+    def request(self, on: bool) -> dict[str, Any]:
+        """Return the field of the Supervisor's options call (`AddonsOptions`)."""
+        return {self.field: self.on if on else self.off}
+
+
+# The switches of the app's page, in its order, by the key of the switch, of
+# Configure's field and of `CompanionData.settings`
+APP_SETTINGS: Mapping[str, AppSetting] = {
+    # The Supervisor reports "manual" for an app whose config.yaml says
+    # manual_only (apps/app.py, `boot`)
+    "start_on_boot": AppSetting(
+        lambda info: info.boot is AddonBoot.AUTO,
+        "boot",
+        AddonBoot.AUTO,
+        AddonBoot.MANUAL,
+    ),
+    "watchdog": AppSetting(lambda info: info.watchdog, "watchdog"),
+    "auto_update": AppSetting(lambda info: info.auto_update, "auto_update"),
+    # None for an app without a web interface in Home Assistant (ingress). A
+    # change reaches Core at once, which adds or removes the sidebar entry
+    # without a restart (supervisor ingress.py, `update_hass_panel`;
+    # hassio/addon_panel.py)
+    "show_in_sidebar": AppSetting(lambda info: info.ingress_panel, "ingress_panel"),
+}
+
+
+def app_settings(info: InstalledAddonComplete) -> dict[str, bool | None]:
+    """Return the switches of the app's page as the app's info has them."""
+    return {key: setting.value(info) for key, setting in APP_SETTINGS.items()}
 
 
 class CompanionError(Exception):
@@ -104,17 +160,78 @@ def parse_discovery(config: Mapping[str, Any]) -> Discovery:
 
 
 def supervisor_message(err: Exception) -> str:
-    """Return the Supervisor's own message for a failed call.
+    """Return the Supervisor's own message for a failed call, cut before ". Got ".
 
     `AddonManager` wraps the Supervisor's error in an `AddonError` whose text
-    repeats what was tried; the cause carries the Supervisor's message.
+    repeats what was tried; the cause carries the Supervisor's message. Any
+    call may end in one about the app's options: a start writes and checks
+    them first and answers a refusal with the whole set (apps/app.py,
+    `write_options`), so every message is cut here. An error that passes on
+    the message of a call that can carry option values (a start or restart,
+    an options call) is raised `from None`: a traceback (Core logs one at
+    DEBUG for a failed action) would print the Supervisor's own message.
     """
     cause: BaseException | None = err
-    while cause is not None:
-        if isinstance(cause, SupervisorError) and str(cause):
-            return str(cause)
+    while cause is not None and not (isinstance(cause, SupervisorError) and str(cause)):
         cause = cause.__cause__
-    return str(err) or type(err).__name__
+    return str(err if cause is None else cause).split(_GOT, 1)[0] or type(err).__name__
+
+
+def options_message(
+    err: Exception,
+    schema: Sequence[Mapping[str, Any]] | None,
+    *configs: Mapping[str, Any],
+) -> str:
+    """Return the Supervisor's message about refused options without their values.
+
+    The Supervisor answers refused options with "... Got {...}": the set it
+    checked, up to 500 characters. The message is cut before that
+    (`supervisor_message`), and the values of the app's password options
+    (`format: password` in its UI schema, nested schemas included) in any of
+    `configs` are replaced, in case another part of the message repeats one.
+    """
+    return scrub_options_message(supervisor_message(err), schema, *configs)
+
+
+def scrub_options_message(
+    message: str,
+    schema: Sequence[Mapping[str, Any]] | None,
+    *configs: Mapping[str, Any],
+) -> str:
+    """Return a message about options without their values (`options_message`).
+
+    For a message that comes as text, such as the verdict of the
+    Supervisor's options check (api/apps.py, `options_validate`).
+    """
+    message = message.split(_GOT, 1)[0]
+    secrets = {
+        value for config in configs for value in _password_values(schema, config)
+    }
+    # Longest first: one password may contain another
+    for value in sorted(secrets, key=len, reverse=True):
+        message = message.replace(value, HIDDEN)
+    return message
+
+
+def _password_values(
+    schema: Sequence[Mapping[str, Any]] | None, config: Any
+) -> Iterator[str]:
+    """Yield the values of the password options in a set of options.
+
+    The UI schema lists an option as {"name", "type", "format", "multiple"};
+    a nested set is type "schema" with its own list under "schema"
+    (supervisor apps/options.py, `UiOptions`).
+    """
+    if not isinstance(config, Mapping):
+        return
+    for option in schema or ():
+        value = config.get(option.get("name"))
+        values = value if isinstance(value, list) else [value]
+        if option.get("type") == "schema":
+            for nested in values:
+                yield from _password_values(option.get("schema"), nested)
+        elif option.get("format") == "password":
+            yield from (item for item in values if isinstance(item, str) and item)
 
 
 def is_timeout(err: BaseException) -> bool:
@@ -142,19 +259,111 @@ def get_app_manager(hass: HomeAssistant, product: Product, slug: str) -> AddonMa
     return manager
 
 
+async def async_app_info(
+    hass: HomeAssistant, slug: str
+) -> InstalledAddonComplete | None:
+    """Return everything the Supervisor tells about an app, or None if not installed.
+
+    One call (`AddonManager.async_get_addon_info` makes two and keeps less):
+    state, version, the settings of the app's page (`boot`, `watchdog`,
+    `auto_update`, `ingress_panel`), and its options with their UI schema.
+    The options hold secrets: they never go into a log line or an error.
+    """
+    try:
+        return await get_supervisor_client(hass).addons.addon_info(slug)
+    except SupervisorNotFoundError:
+        return None
+    except SupervisorError as err:
+        raise CompanionError("app_info_failed", supervisor_message(err)) from err
+
+
 async def async_app_state(hass: HomeAssistant, slug: str) -> SupervisorAppState | None:
     """Return the Supervisor's own state of an app, or None if not installed.
 
     Unlike `AddonManager`, this tells an app that is starting (STARTUP) from
     one that is stopped.
     """
+    info = await async_app_info(hass, slug)
+    return None if info is None else info.state
+
+
+async def async_wait_for_start(
+    hass: HomeAssistant, slug: str, *, started_at: float, limit: float, fresh: bool
+) -> None:
+    """Wait until the app runs; fail once it cannot, or `limit` seconds after the call.
+
+    Until then a stopped app counts as "still starting": the Supervisor may
+    not have created the app's container yet. An error state counts once the
+    app was seen in another state, or at once with `fresh` (an error state
+    of an earlier start stays until the Supervisor sees the app's container
+    again). Raises `CompanionError` "start_failed" or "still_starting".
+    """
+    deadline = started_at + limit
+    while (state := await async_app_state(hass, slug)) is not None:
+        if state is SupervisorAppState.STARTED:
+            return
+        if state is not SupervisorAppState.ERROR:
+            fresh = True
+        elif fresh:
+            raise CompanionError(
+                "start_failed", "the Supervisor reports the app in the state error"
+            )
+        if hass.loop.time() >= deadline:
+            if state is SupervisorAppState.STARTUP:
+                # Its container runs, its health check has not passed
+                raise CompanionError("still_starting")
+            raise CompanionError(
+                "start_failed",
+                f"the app does not run {limit:g} seconds after its start "
+                f"(state: {state})",
+            )
+        await asyncio.sleep(const.POLL_INTERVAL)
+    raise CompanionError("start_failed", "the app is no longer installed")
+
+
+async def async_set_app_options(
+    hass: HomeAssistant,
+    slug: str,
+    options: AddonsOptions,
+    *,
+    info: InstalledAddonComplete | None = None,
+) -> None:
+    """Send a change of the app's settings or options to the Supervisor.
+
+    The Supervisor sets every field of the request that is given and leaves
+    the others (api/apps.py, `options`); `config` replaces all of the app's
+    options and `network` all of its ports. A refusal raises
+    `CompanionError("set_options_failed")` with the Supervisor's message
+    without option values (`options_message`; the password options are known
+    from `info`, the app's description before the change).
+    """
     try:
-        info = await get_supervisor_client(hass).addons.addon_info(slug)
-    except SupervisorNotFoundError:
-        return None
+        await get_supervisor_client(hass).addons.set_addon_options(slug, options)
     except SupervisorError as err:
-        raise CompanionError("app_info_failed", supervisor_message(err)) from err
-    return info.state
+        configs = [config] if isinstance(config := options.config, Mapping) else []
+        if info is not None:
+            configs.append(info.options)
+        # Not chained: a traceback (Core logs one at DEBUG for a failed
+        # action) would print the Supervisor's own message
+        raise CompanionError(
+            "set_options_failed",
+            options_message(err, None if info is None else info.schema, *configs),
+        ) from None
+
+
+async def async_configure_app(
+    hass: HomeAssistant, slug: str, values: Mapping[str, Any]
+) -> None:
+    """Write values into the app's options and keep its other options.
+
+    As `AddonManager.async_configure_addon` does, with the Supervisor's
+    message for refused options made safe (`async_set_app_options`).
+    """
+    if (info := await async_app_info(hass, slug)) is None:
+        raise CompanionError("set_options_failed", "the app is no longer installed")
+    config = {**info.options, **values}
+    if config != info.options:
+        await async_set_app_options(hass, slug, AddonsOptions(config=config), info=info)
 
 
 async def async_installed_apps(hass: HomeAssistant) -> list[InstalledAddon]:

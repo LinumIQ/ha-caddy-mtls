@@ -2,16 +2,16 @@
 """Polling the app's state from the Supervisor and its status endpoint."""
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from enum import Enum, auto
 from http import HTTPStatus
 from typing import Any
 
+from aiohasupervisor.models import AddonState as SupervisorAppState
 import aiohttp
 from yarl import URL
 
-from homeassistant.components.hassio import AddonError, AddonState
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import CONF_HOST, CONF_PORT, CONF_TOKEN
 from homeassistant.core import HomeAssistant, callback
@@ -34,25 +34,38 @@ from .const import (
 from .product import Product
 from .supervisor import (
     CompanionError,
+    app_settings,
+    async_app_info,
     async_discovery_config,
     get_app_manager,
     parse_discovery,
-    supervisor_message,
 )
 
 type CompanionConfigEntry = ConfigEntry[CompanionCoordinator]
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class CompanionData:
-    """What one poll found out."""
+    """What one poll found out.
 
+    The app's options are not kept: they hold secrets.
+    """
+
+    installed: bool
+    """The Supervisor knows the app as installed."""
     running: bool
     """The Supervisor reports the app as started."""
     version: str | None
     """The installed version of the app."""
     status: Mapping[str, Any] | None
     """The app's status payload; None while the app cannot give one."""
+    settings: Mapping[str, bool | None] = field(default_factory=dict)
+    """The switches of the app's page (supervisor.APP_SETTINGS); empty while
+    the app is not installed."""
+
+
+# What a poll finds for an app that is not installed: a state, not a failure
+NOT_INSTALLED = CompanionData(installed=False, running=False, version=None, status=None)
 
 
 class _RefusedError(Exception):
@@ -105,23 +118,33 @@ class CompanionCoordinator(DataUpdateCoordinator[CompanionData]):
         self._paused_until: datetime | None = None
 
     async def _async_update_data(self) -> CompanionData:
-        """Return the app's state, version and status."""
+        """Return the app's state, settings, version and status."""
         try:
-            info = await self._manager.async_get_addon_info()
-        except AddonError as err:
+            info = await async_app_info(self.hass, self.slug)
+        except CompanionError as err:
             raise UpdateFailed(
                 translation_domain=self.product.domain,
                 translation_key="supervisor_failed",
-                translation_placeholders={"error": supervisor_message(err)},
+                translation_placeholders={"error": err.detail},
             ) from err
-        self._async_update_device_version(info.version)
-        if info.state is not AddonState.RUNNING:
+        self._async_update_device_version(None if info is None else info.version)
+        if info is None:
+            # Removed: a state the entities show, not a failed poll
+            self._paused_until = None
+            return NOT_INSTALLED
+        # Running as Core's AddonManager counts it: STARTED, not STARTUP
+        # (the Supervisor still waits for the app's health check)
+        running = info.state is SupervisorAppState.STARTED
+        if not running:
             # A stopped app is a normal state, not a failure of the poll; after
             # its next start it is asked at once
             self._paused_until = None
-            return CompanionData(running=False, version=info.version, status=None)
         return CompanionData(
-            running=True, version=info.version, status=await self._async_status()
+            installed=True,
+            running=running,
+            version=info.version,
+            status=await self._async_status() if running else None,
+            settings=app_settings(info),
         )
 
     @callback
