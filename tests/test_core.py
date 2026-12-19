@@ -5,13 +5,19 @@ whichever of the two uses a check today.
 """
 
 import importlib
+import traceback
 
-from aiohasupervisor import SupervisorBadRequestError
+from aiohasupervisor import SupervisorBadRequestError, SupervisorError
+from aiohasupervisor.models import AddonsOptions
 import pytest
 
 from homeassistant.components.hassio import AddonError
+from homeassistant.config_entries import SOURCE_USER
+from homeassistant.core import HomeAssistant
+from homeassistant.data_entry_flow import FlowResultType
 
-from .const import COMPONENT
+from .const import COMPONENT, DOMAIN, PRODUCT
+from .supervisor import FakeSupervisor
 
 const = importlib.import_module(f"{COMPONENT}.companion.const")
 flow = importlib.import_module(f"{COMPONENT}.companion.flow")
@@ -219,3 +225,65 @@ def test_options_message_hides_every_password() -> None:
     assert supervisor.options_message(err, SCHEMA, SENT, stored) == (
         "[hidden] [hidden] [hidden] [hidden] [hidden] [hidden] alice bob"
     )
+
+
+def assert_not_chained(err: BaseException, value: str) -> None:
+    """Check that a traceback of the error cannot print the Supervisor's message.
+
+    The message may end in the refused set of options (". Got {...}"); the
+    error is raised `from None`, so neither its cause nor its context shows.
+    """
+    assert err.__cause__ is None
+    assert err.__suppress_context__
+    assert value not in "".join(traceback.format_exception(err))
+
+
+async def test_refused_options_are_not_chained(
+    hass: HomeAssistant, running_app: FakeSupervisor
+) -> None:
+    """A refused change of the app's options names no value, also in a traceback."""
+    value = "invented-option-value-0123456789"
+    refusal = f"App {PRODUCT.app_id} has invalid options: Unknown option 'note'"
+    running_app.refusals["options"] = SupervisorBadRequestError(
+        f"{refusal}. Got {{'note': '{value}'}}"
+    )
+
+    with pytest.raises(supervisor.CompanionError) as raised:
+        await supervisor.async_set_app_options(
+            hass, PRODUCT.app_id, AddonsOptions(config={"note": value})
+        )
+
+    assert raised.value.reason == "set_options_failed"
+    assert raised.value.detail == refusal
+    assert_not_chained(raised.value, value)
+
+
+async def test_refused_start_is_not_chained(
+    hass: HomeAssistant, running_app: FakeSupervisor
+) -> None:
+    """A start refused for the stored options: the setup's error is not chained.
+
+    The Supervisor's start checks the stored options first and answers a
+    refusal with all of them. The flow keeps the error of its background
+    start and shows only its detail; a traceback of it must not show more.
+    """
+    value = "invented-option-value-0123456789"
+    refusal = f"App {PRODUCT.app_id} has invalid options: Unknown option 'note'"
+    running_app.stop(PRODUCT.app_id)
+    running_app.failures["addons.start_addon"] = SupervisorError(
+        f"{refusal}. Got {{'note': '{value}'}}"
+    )
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": SOURCE_USER}
+    )
+    assert result["step_id"] == "start_app"
+    # The flow itself, which Core's flow manager holds while the dialog is open
+    handler = hass.config_entries.flow._progress[result["flow_id"]]
+    await hass.async_block_till_done()
+    result = await hass.config_entries.flow.async_configure(result["flow_id"])
+
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "start_failed"
+    assert handler._failure.detail == refusal
+    assert_not_chained(handler._failure, value)

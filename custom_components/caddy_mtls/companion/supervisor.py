@@ -63,49 +63,23 @@ _GOT = ". Got "
 HIDDEN = "[hidden]"
 
 
-@dataclass(frozen=True, slots=True)
-class AppSetting:
-    """A switch of the app's page (Settings > Apps > the app).
-
-    Its value in the app's info (None: the app does not have it), and the
-    field of the Supervisor's options call that sets it, with the field's
-    values for on and off.
-    """
-
-    value: Callable[[InstalledAddonComplete], bool | None]
-    field: str
-    on: Any = True
-    off: Any = False
-
-    def request(self, on: bool) -> dict[str, Any]:
-        """Return the field of the Supervisor's options call (`AddonsOptions`)."""
-        return {self.field: self.on if on else self.off}
-
-
-# The switches of the app's page, in its order, by the key of the switch, of
-# Configure's field and of `CompanionData.settings`
-APP_SETTINGS: Mapping[str, AppSetting] = {
+# The switches of the app's page (Settings > Apps > the app), in its order,
+# by their key in `CompanionData.settings` and in diagnostics: each one's
+# value in the app's info (None: the app does not have it)
+APP_SETTINGS: Mapping[str, Callable[[InstalledAddonComplete], bool | None]] = {
     # The Supervisor reports "manual" for an app whose config.yaml says
     # manual_only (apps/app.py, `boot`)
-    "start_on_boot": AppSetting(
-        lambda info: info.boot is AddonBoot.AUTO,
-        "boot",
-        AddonBoot.AUTO,
-        AddonBoot.MANUAL,
-    ),
-    "watchdog": AppSetting(lambda info: info.watchdog, "watchdog"),
-    "auto_update": AppSetting(lambda info: info.auto_update, "auto_update"),
-    # None for an app without a web interface in Home Assistant (ingress). A
-    # change reaches Core at once, which adds or removes the sidebar entry
-    # without a restart (supervisor ingress.py, `update_hass_panel`;
-    # hassio/addon_panel.py)
-    "show_in_sidebar": AppSetting(lambda info: info.ingress_panel, "ingress_panel"),
+    "start_on_boot": lambda info: info.boot is AddonBoot.AUTO,
+    "watchdog": lambda info: info.watchdog,
+    "auto_update": lambda info: info.auto_update,
+    # None for an app without a web interface in Home Assistant (ingress)
+    "show_in_sidebar": lambda info: info.ingress_panel,
 }
 
 
 def app_settings(info: InstalledAddonComplete) -> dict[str, bool | None]:
     """Return the switches of the app's page as the app's info has them."""
-    return {key: setting.value(info) for key, setting in APP_SETTINGS.items()}
+    return {key: value(info) for key, value in APP_SETTINGS.items()}
 
 
 class CompanionError(Exception):
@@ -167,9 +141,9 @@ def supervisor_message(err: Exception) -> str:
     call may end in one about the app's options: a start writes and checks
     them first and answers a refusal with the whole set (apps/app.py,
     `write_options`), so every message is cut here. An error that passes on
-    the message of a call that can carry option values (a start or restart,
-    an options call) is raised `from None`: a traceback (Core logs one at
-    DEBUG for a failed action) would print the Supervisor's own message.
+    the message of a call that can carry option values (a start, an options
+    call) is raised `from None`: a traceback would print the Supervisor's
+    own message.
     """
     cause: BaseException | None = err
     while cause is not None and not (isinstance(cause, SupervisorError) and str(cause)):
@@ -190,20 +164,7 @@ def options_message(
     (`format: password` in its UI schema, nested schemas included) in any of
     `configs` are replaced, in case another part of the message repeats one.
     """
-    return scrub_options_message(supervisor_message(err), schema, *configs)
-
-
-def scrub_options_message(
-    message: str,
-    schema: Sequence[Mapping[str, Any]] | None,
-    *configs: Mapping[str, Any],
-) -> str:
-    """Return a message about options without their values (`options_message`).
-
-    For a message that comes as text, such as the verdict of the
-    Supervisor's options check (api/apps.py, `options_validate`).
-    """
-    message = message.split(_GOT, 1)[0]
+    message = supervisor_message(err)
     secrets = {
         value for config in configs for value in _password_values(schema, config)
     }
@@ -332,7 +293,7 @@ async def async_set_app_options(
 
     The Supervisor sets every field of the request that is given and leaves
     the others (api/apps.py, `options`); `config` replaces all of the app's
-    options and `network` all of its ports. A refusal raises
+    options. A refusal raises
     `CompanionError("set_options_failed")` with the Supervisor's message
     without option values (`options_message`; the password options are known
     from `info`, the app's description before the change).
@@ -343,8 +304,7 @@ async def async_set_app_options(
         configs = [config] if isinstance(config := options.config, Mapping) else []
         if info is not None:
             configs.append(info.options)
-        # Not chained: a traceback (Core logs one at DEBUG for a failed
-        # action) would print the Supervisor's own message
+        # Not chained: a traceback would print the Supervisor's own message
         raise CompanionError(
             "set_options_failed",
             options_message(err, None if info is None else info.schema, *configs),

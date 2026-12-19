@@ -9,6 +9,56 @@ From 3.1.0 on, this file covers the app and the integration, which carry
 the same version number; the integration's earlier versions, 1.0.0 and
 1.0.1, are described in the repository's GitHub releases.
 
+## [3.3.0] - 2026-12-19
+
+The integration no longer has switches or **Configure**: the app's own
+page holds these settings. Everything else of the integration stays as it
+was: the setup (which still switches on **Show in sidebar** when it
+installs the app), the sensors and binary sensors, **Visit** and the
+diagnostics. The app is unchanged apart from the description of one
+option.
+
+### Removed
+
+- **Integration: the five switches and Configure.** The switches **App**,
+  **Start on boot**, **Watchdog**, **Auto update** and **Show in sidebar**
+  on the service's page and the dialog **Configure** on the integration's
+  entry, added in 3.2.0, are removed: they repeated the app's own page,
+  and each setting now has one place instead of two. That page,
+  **Settings > Apps > Caddy mTLS Proxy**, has the options and, under
+  **Network**, the host ports on its tab **Configuration**, and **Start**,
+  **Stop**, **Start on boot**, **Watchdog**, **Auto update** and **Show in
+  sidebar** on its tab **Info**. The settings themselves are unchanged:
+  they were always the app's. The update removes the five switch entities
+  from Home Assistant; there is nothing to do, unless an automation used
+  one of them. For **App**, such an automation can use the actions
+  **Start app** and **Stop app** of Home Assistant's Supervisor
+  integration (`hassio.app_start`, `hassio.app_stop`) or that
+  integration's start/stop switch for the app (disabled unless you enable
+  it); the other four switches have no replacement entity, so an
+  automation that still names one of them refers to an entity that no
+  longer exists: take that step out. DOCS.md, "The app's page: settings
+  and start".
+
+### Changed
+
+- **Integration: the setup's closing text links to the app's page.**
+  Besides the link to the web interface, it names **Settings > Apps >
+  Caddy mTLS Proxy** and links to the tabs **Configuration** (the settings
+  and host ports) and **Info** (**Start on boot**, **Watchdog**, **Auto
+  update**, **Show in sidebar**).
+- **App: the description of `cert_expiry_warn_days`** on the
+  **Configuration** tab names only **Edit in YAML** in the tab's menu as
+  the way to set the list (the tab shows a list of numbers as one field
+  and cannot set it). DOCS.md, "Expiration Notifications".
+- **Documentation.** The README explains why the product has two parts,
+  an app and an integration (section "Why an app and an integration?"),
+  and where the web interface, the settings and the start behaviour are.
+- **What the update asks of you.** The Marketplace offers the integration's
+  update; after it, Home Assistant asks for a restart. The app's update
+  comes as usual through **Settings > Apps**. Existing installations keep
+  their settings.
+
 ## [3.2.0] - 2026-12-19
 
 ### Added

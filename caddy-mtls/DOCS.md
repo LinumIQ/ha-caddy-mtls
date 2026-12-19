@@ -18,7 +18,7 @@ This app provides a Caddy reverse proxy with mutual TLS (mTLS) authentication fo
 - 🔁 **Works without editing Home Assistant** (since 2.2.0) - the app asks Home Assistant whether it trusts it as a reverse proxy and adapts; the web UI shows what Home Assistant sees and how to pass real visitor addresses on
 - 🔑 **Header authentication** (since 2.3.0, optional) - for clients that cannot present a client certificate but can send one fixed header (for example a watch app): a pre-shared key on the same address
 - 🧩 **Custom Caddyfile snippets** (since 2.3.0, for experts) - global options, extra directives for the two sites and extra sites, checked at every start
-- 🧭 **Companion integration** (since 3.0.0, optional) - the integration **Caddy mTLS Proxy** installs the app and shows its state in Home Assistant; it reads a status endpoint that only Home Assistant can reach, with a token, and that carries no secret. Since 3.2.0 its switches and its **Configure** dialog hold the app's start settings and options (see [The integration's switches and Configure](#the-integrations-switches-and-configure))
+- 🧭 **Companion integration** (since 3.0.0, optional) - the integration **Caddy mTLS Proxy** installs the app and shows its state in Home Assistant; it reads a status endpoint that only Home Assistant can reach, with a token, and that carries no secret. The app's settings and start behaviour stay on the app's own page (see [The app's page: settings and start](#the-apps-page-settings-and-start))
 
 ## Requirements
 
@@ -158,11 +158,11 @@ while the old app is installed): follow
 integration installs and starts the app through Home Assistant's
 Marketplace and shows the app's state in Home Assistant (certificates,
 clients, the connection to Home Assistant; see
-[Status endpoint and discovery](#status-endpoint-and-discovery-since-300)),
-and its switches and its **Configure** dialog hold the app's start settings
-and options (see [The integration's switches and Configure](#the-integrations-switches-and-configure)).
-The app works without it as well; removing the integration leaves the app
-installed and running.
+[Status endpoint and discovery](#status-endpoint-and-discovery-since-300)).
+The app's settings and start behaviour are on the app's own page, with the
+integration or without (see [The app's page: settings and start](#the-apps-page-settings-and-start)).
+The app works without the integration as well; removing the integration
+leaves the app installed and running.
 
 [![Open the repository in the Marketplace of your Home Assistant.](https://my.home-assistant.io/badges/marketplace_repository.svg)](https://my.home-assistant.io/redirect/marketplace_repository/?owner=LinumIQ&repository=ha-caddy-mtls&category=integration)
 
@@ -183,15 +183,14 @@ installed and running.
    the e-mail address (see [Required Options](#required-options)), and
    starts the app. Keep the dialog open until the setup has finished (if it
    was closed before that, see [The integration's setup stopped before it finished](#the-integrations-setup-stopped-before-it-finished)).
-   The last dialog's text links to the web interface. When you finish that
+   The last dialog's text links to the web interface and to the tabs
+   **Configuration** and **Info** of the app's page. When you finish that
    dialog (**Skip and finish**, or **Finish** once you have changed the
    name or the area), Home Assistant opens the service's page, where
    **Visit** opens the app's panel. An app that was installed before keeps
    its **Show in sidebar** as it is.
 4. Set the other options you need (client names, a DNS provider, ...; see
-   [Configuration](#configuration)) with **Configure** on the integration's
-   entry (**Settings > Devices & services > Caddy mTLS Proxy**), which
-   restarts the app after saving, or on the app's page, **Settings > Apps >
+   [Configuration](#configuration)) on the app's page, **Settings > Apps >
    Caddy mTLS Proxy**, tab **Configuration**, and restart the app.
 
 **Directly as an app (Home Assistant 2026.2 or newer for the button).** The
@@ -213,11 +212,11 @@ Or by hand: **Settings > Apps > App store**, menu **Repositories**, add
 app's page (**Settings > Apps > Caddy mTLS Proxy**), shown while the app
 runs. With the integration, **Visit** on its service page opens it too
 (**Settings > Devices & services > Caddy mTLS Proxy**, then the service
-**Caddy mTLS Proxy**). It has an entry in the sidebar, **Caddy mTLS**,
-while **Show in sidebar** is on: the integration's setup switches it on
-when it installs the app; when you install the app directly, Home
-Assistant leaves it off. Change it on the app's page or, with the
-integration, on its service page.
+**Caddy mTLS Proxy**), and so does the link in the setup's closing text. It
+has an entry in the sidebar, **Caddy mTLS**, while **Show in sidebar** is
+on: the integration's setup switches it on when it installs the app; when
+you install the app directly, Home Assistant leaves it off. Change it on
+the app's page, tab **Info**.
 
 The card **Home Assistant connection** shows whether Home Assistant gets
 the visitors' own addresses, and how to change that (see
@@ -225,45 +224,45 @@ the visitors' own addresses, and how to change that (see
 Until 2.1.x this step was a requirement: without it, every request was
 answered `400: Bad Request`. Since 2.2.0 the app works without it.
 
-## The integration's switches and Configure
+## The app's page: settings and start
 
-With the integration (since 3.2.0), the controls of the app's page
-(**Settings > Apps > Caddy mTLS Proxy**) are on the integration's pages as
-well. The app's page stays and shows the same values; an app installed
-without the integration has only that page.
+The app's settings and its start behaviour are on its own page,
+**Settings > Apps > Caddy mTLS Proxy**, whether the app was installed
+through the integration or directly. The integration has no switches and
+no settings of its own; the closing text of its setup links to the two
+tabs below.
 
-- **Switches.** The service's page (**Settings > Devices & services > Caddy
-  mTLS Proxy**, then the service **Caddy mTLS Proxy**) has five switches in
-  its card **Configuration**. **App** starts and stops the app. **Start on
-  boot**: the Supervisor starts the app when the machine starts; off, the
-  app runs only once it is started. **Watchdog**: the Supervisor restarts
-  the app after a crash or when its health check fails (see
-  [The app shows "Start" although it is running](#the-app-shows-start-although-it-is-running--restarts-by-itself)).
-  **Auto update**: the Supervisor installs a new version of the app by
-  itself. **Show in sidebar**: the web interface's sidebar entry. Only
-  administrators change them, as on the app's page; an automation can as
-  well. A change made on the app's page shows within 30 seconds.
-- **Configure**, the cog on the integration's entry (**Settings > Devices
-  & services > Caddy mTLS Proxy**): the app's options in one form, in the
-  sections **Domain and certificate**, **Home Assistant behind the proxy**,
-  **Client certificates**, **Header authentication** and **Logs and
-  certificate checks**; the host ports under **Network** (empty: not
-  published; see [Ports](#ports-8080-and-8443-on-the-host-since-200)); the
-  same four start settings under **Start and sidebar**; and under **More
-  settings** options of a newer app that this version of the integration
-  does not arrange yet. The form offers what the installed app accepts.
-  A value the app would refuse at its start (a domain, an e-mail address,
-  a client or header name, a header key of 32 to 256 characters) gets its
-  error above its section, which the form then shows open; a value the app
-  holds already and a `!secret` reference are left to the Supervisor.
-  Saving has the Supervisor check the values first and saves nothing it
-  refuses. With **Restart the app after saving** (on by default, shown
-  while the app runs) changed options or ports restart the app, which
-  pauses access to Home Assistant through the proxy, and the
-  dialog waits until it runs again; if it does not start, the dialog says
-  so (the settings are saved) and the app's log tells why. The dialog links
-  to the web interface (**Open the web interface**) and to the app's page
-  with its log.
+- **Info**: **Start**, **Stop** and **Restart**; **Open Web UI**, shown
+  while the app runs; and the switches **Start on boot** (on: the
+  Supervisor starts the app when the machine starts; off: the app runs
+  only once you start it), **Watchdog** (the Supervisor restarts the app
+  after a crash or when its health check fails; see
+  [The app shows "Start" although it is running](#the-app-shows-start-although-it-is-running--restarts-by-itself)),
+  **Auto update** (the Supervisor installs a new version of the app by
+  itself) and **Show in sidebar** (the sidebar entry **Caddy mTLS**).
+- **Configuration**: the app's options in the card **Options** (see
+  [Configuration](#configuration)) and its host ports in the card
+  **Network** (empty: not published; see
+  [Ports](#ports-8080-and-8443-on-the-host-since-200)). The app reads
+  them when it starts: when you **Save** while it runs, Home Assistant
+  asks whether to restart it, and the new values take effect once it has
+  restarted (meanwhile access to Home Assistant through the proxy
+  pauses). The menu (three dots) of the card **Options** has **Edit in
+  YAML**, which sets what the form cannot (the list
+  `cert_expiry_warn_days`, see [Expiration Notifications](#expiration-notifications)).
+  The switch **Show unused optional configuration options** in that card
+  shows the optional options that are not set.
+
+Version 3.2.0 of the integration had five switches and a **Configure**
+dialog for these settings as well. Since 3.3.0 they are only on the app's
+page, and the integration's update removes the switch entities from Home
+Assistant. An automation that started or stopped the app with the switch
+**App** can use the actions **Home Assistant Supervisor: Start app** and
+**Stop app** (`hassio.app_start`, `hassio.app_stop`) or the start/stop
+switch that Home Assistant's Supervisor integration has for every app
+(disabled unless you enable it); that integration has no entity that sets
+the other four settings, and its update entity for the app shows
+**Auto update** as the attribute `auto_update`.
 
 ## Moving from the old repository
 
@@ -533,9 +532,9 @@ network works as well.
 ## Configuration
 
 The options are on the app's **Configuration** tab (**Settings > Apps >
-Caddy mTLS Proxy**), the host ports under **Network** there. With the
-integration, **Configure** on its entry holds both as well (see
-[The integration's switches and Configure](#the-integrations-switches-and-configure)).
+Caddy mTLS Proxy**), the host ports under **Network** there, with the
+integration or without; after a change, restart the app (see
+[The app's page: settings and start](#the-apps-page-settings-and-start)).
 
 ### Required Options
 
@@ -1358,14 +1357,12 @@ are 30, 14, 7 and 1 days; an empty list (`[]`) turns these notifications
 off (the sensors stay). Options saved while `[30, 14, 7, 1]` was the
 option's default in the app hold that list, which works the same.
 
-To set it, use **Configure** on the integration
-(**Settings > Devices & services > Caddy mTLS Proxy**, section **Logs and
-certificate checks**: one number per row; emptied, the option is unset;
-see [The integration's switches and Configure](#the-integrations-switches-and-configure)), or
-the app's **Configuration** tab. That tab shows a list of numbers as one
-number field (empty for a list of more than one number) and cannot set a
-list with it: open the menu (three dots), **Edit in YAML**, and write the
-list, for example:
+To set it, use the app's **Configuration** tab (**Settings > Apps > Caddy
+mTLS Proxy**). That tab shows a list of numbers as one number field (empty
+for a list of more than one number; while the option is not set, only
+with **Show unused optional configuration options** on) and cannot set a
+list with it: open the menu (three dots) of the card **Options**, **Edit
+in YAML**, and write the list, for example:
 
 ```yaml
 cert_expiry_warn_days:
@@ -1373,6 +1370,9 @@ cert_expiry_warn_days:
   - 14
   - 3
 ```
+
+Delete these lines and save to unset the option again. Restart the app
+after saving (see [The app's page: settings and start](#the-apps-page-settings-and-start)).
 
 ## Troubleshooting
 
@@ -1421,9 +1421,8 @@ Home Assistant offers **Stop** only while the app is in the state
 
 So a page that switches between Start and Stop means that the app really
 restarts. The usual reason is the **Watchdog** switch on the app's Info
-page (with the integration also on its service page): the Supervisor
-restarts an app that is unhealthy or has stopped on its own. Look at
-**Settings > System > Logs > Supervisor** for lines such as
+page: the Supervisor restarts an app that is unhealthy or has stopped on
+its own. Look at **Settings > System > Logs > Supervisor** for lines such as
 
 - `Watchdog found app Caddy mTLS Proxy is unhealthy, restarting...`
 - `Watchdog found app Caddy mTLS Proxy is failed, restarting...` and

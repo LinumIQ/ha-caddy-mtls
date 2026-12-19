@@ -10,7 +10,6 @@ it (progress); then wait for the app's discovery message (progress) and
 create the entry.
 `hassio`: the app's own discovery message; confirm and create the entry.
 Which installed app counts as what: `Product.is_old_app`, `Product.is_copy`.
-Configure on the entry is the options flow (`options_flow`).
 """
 
 import asyncio
@@ -27,13 +26,7 @@ from homeassistant.components.hassio import (
     AddonManager,
     AddonState,
 )
-from homeassistant.config_entries import (
-    ConfigEntry,
-    ConfigFlow,
-    ConfigFlowResult,
-    OptionsFlow,
-)
-from homeassistant.core import callback
+from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
 from homeassistant.helpers.hassio import is_hassio
 from homeassistant.helpers.selector import (
     TextSelector,
@@ -44,7 +37,6 @@ from homeassistant.helpers.service_info.hassio import HassioServiceInfo
 
 from . import const
 from .const import CONF_SLUG, LOGGER
-from .options_flow import CompanionOptionsFlow
 from .product import EMAIL_PATTERN, HOSTNAME_PATTERN, OptionKind, Product
 from .supervisor import (
     RUNNING_STATES,
@@ -97,10 +89,11 @@ FOUND_APP_PLACEHOLDERS = ("found_app_name", "found_app_id")
 # (show-dialog-config-flow.ts, renderCreateEntryDescription). "in_sidebar":
 # this setup installed the app and put its web interface in the sidebar.
 ENTRY_TEXTS = ("default", "in_sidebar")
-# Placeholders only the closing texts use: the in-app path of the app's web
-# interface. A Markdown link to a path opens it inside Home Assistant; the
-# frontend's sanitizer empties homeassistant:// links in flow texts.
-ENTRY_PLACEHOLDERS = ("web_ui_path",)
+# Placeholders only the closing texts use: the in-app paths of the app's web
+# interface and of the tabs Info and Configuration of the app's page. A
+# Markdown link to a path opens it inside Home Assistant; the frontend's
+# sanitizer empties homeassistant:// links in flow texts.
+ENTRY_PLACEHOLDERS = ("web_ui_path", "app_info_path", "app_config_path")
 
 _HOSTNAME = re.compile(HOSTNAME_PATTERN)
 _EMAIL = re.compile(EMAIL_PATTERN)
@@ -142,17 +135,6 @@ class CompanionConfigFlow(ConfigFlow):
         self._failure: CompanionError | None = None
         self._in_sidebar = False
         self._tasks: dict[str, asyncio.Task[Any]] = {}
-
-    @classmethod
-    @callback
-    def async_get_options_flow(cls, config_entry: ConfigEntry) -> OptionsFlow:
-        """Return Configure: the app's settings, saved through the Supervisor.
-
-        A class method instead of Core's static one, to hand the flow the
-        product; Core offers Configure because the method is overridden
-        (config_entries.py, `async_supports_options_flow`).
-        """
-        return CompanionOptionsFlow(cls.product)
 
     @override
     async def async_step_user(
@@ -359,8 +341,9 @@ class CompanionConfigFlow(ConfigFlow):
     def _async_create_entry(self) -> ConfigFlowResult:
         """Create the entry for the app and its status endpoint.
 
-        The closing text tells where the app's web interface is: in the
-        sidebar if this setup put it there, else how to open it.
+        The closing text tells where the app's web interface is (in the
+        sidebar if this setup put it there, else how to open it) and that
+        the app's settings and start behaviour are on the app's own page.
         """
         if TYPE_CHECKING:
             assert self._discovery is not None
@@ -368,10 +351,14 @@ class CompanionConfigFlow(ConfigFlow):
             title=self.product.name,
             data={CONF_SLUG: self._slug, **self._discovery.as_entry_data()},
             description="in_sidebar" if self._in_sidebar else None,
-            # The panel Core registers for every app with a web interface
-            # (hassio/__init__.py, panel "app"; the frontend's ha-panel-app)
             description_placeholders=self._placeholders(
-                web_ui_path=f"/app/{self._slug}"
+                # The panel Core registers for every app with a web interface
+                # (hassio/__init__.py, panel "app"; the frontend's ha-panel-app)
+                web_ui_path=f"/app/{self._slug}",
+                # The tabs of the app's page, Settings > Apps > the app (the
+                # frontend's supervisor-app-router.ts); an installed app has both
+                app_info_path=f"/config/app/{self._slug}/info",
+                app_config_path=f"/config/app/{self._slug}/config",
             ),
         )
 
@@ -463,9 +450,11 @@ class CompanionConfigFlow(ConfigFlow):
         """Give the app's web interface its sidebar entry, as confirm_install says.
 
         A fresh installation has none (supervisor apps/validate.py,
-        `ingress_panel` defaults to false). Only the path that installs the
-        app does this: an app that was installed before keeps its user's
-        choice. A refusal costs only the entry.
+        `ingress_panel` defaults to false). The change reaches Core at once,
+        which adds the entry without a restart (supervisor ingress.py,
+        `update_hass_panel`; hassio/addon_panel.py). Only the path that
+        installs the app does this: an app that was installed before keeps
+        its user's choice. A refusal costs only the entry.
         """
         try:
             await async_set_app_options(
@@ -474,8 +463,9 @@ class CompanionConfigFlow(ConfigFlow):
         except CompanionError as err:
             LOGGER.warning(
                 "The web interface of the %s app could not be added to the "
-                "sidebar; the switch Show in sidebar on the service's page adds "
-                "it: %s",
+                "sidebar; the switch Show in sidebar on the app's page "
+                "(Settings > Apps > %s) adds it: %s",
+                self.product.name,
                 self.product.name,
                 err.detail,
             )

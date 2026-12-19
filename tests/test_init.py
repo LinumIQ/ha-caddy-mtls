@@ -15,10 +15,15 @@ from freezegun.api import FrozenDateTimeFactory
 import pytest
 from yarl import URL
 
-from homeassistant.config_entries import ConfigEntryState
+from homeassistant.config_entries import HANDLERS, ConfigEntryState
 from homeassistant.const import STATE_OFF, STATE_ON, STATE_UNAVAILABLE
-from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr, entity_registry as er
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.data_entry_flow import UnknownHandler
+from homeassistant.helpers import (
+    area_registry as ar,
+    device_registry as dr,
+    entity_registry as er,
+)
 from homeassistant.helpers.json import json_dumps
 from pytest_homeassistant.common import MockConfigEntry
 from pytest_homeassistant.test_util.aiohttp import (
@@ -157,6 +162,120 @@ async def test_entry_of_a_copy_uses_its_id(
     assert entity_state(hass, "binary_sensor", "running") == STATE_ON
     assert {call[1] for call in supervisor.calls if len(call) > 1} == {slug}
     assert companion_diagnostics(entry)["app"]["slug"] == slug
+
+
+def add_switches_of_earlier_versions(
+    hass: HomeAssistant, entity_registry: er.EntityRegistry, entry: MockConfigEntry
+) -> set[str]:
+    """Register the five switches of Caddy mTLS Proxy 3.2.0 / LinumIQ Tunnel 3.1.0.
+
+    One is disabled by the user, one renamed (another entity ID, a name, an
+    area). Returns their entity IDs.
+    """
+    keys = ("app", "start_on_boot", "watchdog", "auto_update", "show_in_sidebar")
+    entity_ids = {
+        key: entity_registry.async_get_or_create(
+            "switch",
+            DOMAIN,
+            f"{DOMAIN}_{key}",
+            config_entry=entry,
+            disabled_by=er.RegistryEntryDisabler.USER if key == "watchdog" else None,
+        ).entity_id
+        for key in keys
+    }
+    area = ar.async_get(hass).async_create("Garden shed")
+    entity_ids["app"] = entity_registry.async_update_entity(
+        entity_ids["app"],
+        new_entity_id="switch.garden_shed_proxy",
+        name="Garden shed proxy",
+        area_id=area.id,
+    ).entity_id
+    return set(entity_ids.values())
+
+
+def record_removals(hass: HomeAssistant) -> list[str]:
+    """Return a list that collects the entity IDs removed from the registry."""
+    removed: list[str] = []
+
+    @callback
+    def collect(event: Event[er.EventEntityRegistryUpdatedData]) -> None:
+        if event.data["action"] == "remove":
+            removed.append(event.data["entity_id"])
+
+    hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, collect)
+    return removed
+
+
+@pytest.mark.usefixtures("running_app", "status")
+async def test_setup_removes_switches_of_earlier_versions(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """Exactly the entry's switch entities go, disabled and renamed ones included.
+
+    Caddy mTLS Proxy 3.2.0 and LinumIQ Tunnel 3.1.0 had five switches; the
+    integration has no switch platform, so each one is a leftover. The
+    entry's sensors and other entries' entities stay.
+    """
+    switches = add_switches_of_earlier_versions(hass, entity_registry, config_entry)
+    running = entity_registry.async_get_or_create(
+        "binary_sensor", DOMAIN, f"{DOMAIN}_running", config_entry=config_entry
+    )
+    other_entry = MockConfigEntry(domain="other_integration")
+    other_entry.add_to_hass(hass)
+    other = entity_registry.async_get_or_create(
+        "switch", "other_integration", "other_switch", config_entry=other_entry
+    )
+    removed = record_removals(hass)
+
+    await setup_entry(hass, config_entry)
+
+    assert config_entry.state is ConfigEntryState.LOADED
+    assert sorted(removed) == sorted(switches)
+    entries = er.async_entries_for_config_entry(entity_registry, config_entry.entry_id)
+    assert {entry.domain for entry in entries} == {"binary_sensor", "sensor"}
+    assert entity_registry.async_get(running.entity_id) is not None
+    assert entity_state(hass, "binary_sensor", "running") == STATE_ON
+    assert entity_registry.async_get(other.entity_id) == other
+
+
+@pytest.mark.usefixtures("status")
+async def test_setup_retry_removes_switches_of_earlier_versions(
+    hass: HomeAssistant,
+    running_app: FakeSupervisor,
+    config_entry: MockConfigEntry,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    """The switches go also when the Supervisor does not answer at the setup.
+
+    Removing them needs no Supervisor; the entry then waits for its retry.
+    """
+    switches = add_switches_of_earlier_versions(hass, entity_registry, config_entry)
+    removed = record_removals(hass)
+    running_app.failures["addons.addon_info"] = SupervisorError("Supervisor restarts")
+
+    await setup_entry(hass, config_entry)
+
+    assert config_entry.state is ConfigEntryState.SETUP_RETRY
+    assert sorted(removed) == sorted(switches)
+    assert (
+        er.async_entries_for_config_entry(entity_registry, config_entry.entry_id) == []
+    )
+
+
+@pytest.mark.usefixtures("running_app", "status")
+async def test_entry_has_no_options(
+    hass: HomeAssistant, config_entry: MockConfigEntry
+) -> None:
+    """The entry offers no Configure: the app's own page has its settings."""
+    await setup_entry(hass, config_entry)
+
+    with pytest.raises(UnknownHandler):
+        await hass.config_entries.options.async_init(config_entry.entry_id)
+    # The flow handler is loaded now, so the answer is the integration's own
+    assert DOMAIN in HANDLERS
+    assert config_entry.supports_options is False
 
 
 @pytest.mark.usefixtures("status")

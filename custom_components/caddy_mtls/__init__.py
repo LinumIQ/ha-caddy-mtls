@@ -7,7 +7,7 @@ from .companion.coordinator import CompanionConfigEntry
 from .companion.entry import async_setup_companion_entry, async_unload_companion_entry
 from .const import PRODUCT
 
-PLATFORMS = (Platform.BINARY_SENSOR, Platform.SENSOR, Platform.SWITCH)
+PLATFORMS = (Platform.BINARY_SENSOR, Platform.SENSOR)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: CompanionConfigEntry) -> bool:

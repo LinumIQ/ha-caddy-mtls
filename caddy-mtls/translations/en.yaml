@@ -165,8 +165,7 @@ configuration:
       certificate. Whole numbers from 1 to 365. Not set (default): 30, 14,
       7 and 1.
       This page shows a list of numbers as one field and cannot set it:
-      use Configure on the Caddy mTLS Proxy integration, or Edit in YAML in
-      this page's menu.
+      use Edit in YAML in this page's menu (three dots).
 
   cert_check_interval_hours:
     name: Certificate Check Interval (Hours)

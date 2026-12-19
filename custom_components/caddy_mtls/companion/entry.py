@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ConfigEntryError
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.hassio import is_hassio
 
 from .const import CONF_SLUG, MANUFACTURER
@@ -21,6 +21,14 @@ async def async_setup_companion_entry(
     platforms: Sequence[Platform],
 ) -> bool:
     """Set up the coordinator, the app's device and the platforms."""
+    # Caddy mTLS Proxy 3.2.0 and LinumIQ Tunnel 3.1.0 had switches. The
+    # integration has no switch platform, so each switch of the entry is a
+    # leftover the entity list would show as no longer provided. Removing
+    # them needs no Supervisor, so it runs first, on every setup attempt.
+    entity_registry = er.async_get(hass)
+    for entity in er.async_entries_for_config_entry(entity_registry, entry.entry_id):
+        if entity.domain == Platform.SWITCH:
+            entity_registry.async_remove(entity.entity_id)
     if not is_hassio(hass):
         # The entry came with a configuration moved to an installation
         # without a Supervisor, which cannot run apps

@@ -1,4 +1,4 @@
 # Pinned commit of https://github.com/LinumIQ/ha-shared. Moved only by
 # scripts/sync-shared.sh --update, which also moves the LinumIQ/ha-shared
 # `uses:` lines in .github/workflows/ to the same commit.
-99968d0ff02290d3004577c5c88118f4ac472cea
+64bd26f91fbefbebfa80f432072a3fb0cc20c5e0

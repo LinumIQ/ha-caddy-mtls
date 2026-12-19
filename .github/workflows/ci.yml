@@ -42,7 +42,7 @@ jobs:
     if: github.ref_type != 'tag'
     permissions:
       contents: read
-    uses: LinumIQ/ha-shared/.github/workflows/app-ci.yml@99968d0ff02290d3004577c5c88118f4ac472cea # shared.lock
+    uses: LinumIQ/ha-shared/.github/workflows/app-ci.yml@64bd26f91fbefbebfa80f432072a3fb0cc20c5e0 # shared.lock
     with:
       app: caddy-mtls
       # The panel tests are skipped without the panel's dependencies; here
@@ -60,7 +60,7 @@ jobs:
     name: Integration
     permissions:
       contents: read
-    uses: LinumIQ/ha-shared/.github/workflows/integration-ci.yml@99968d0ff02290d3004577c5c88118f4ac472cea # shared.lock
+    uses: LinumIQ/ha-shared/.github/workflows/integration-ci.yml@64bd26f91fbefbebfa80f432072a3fb0cc20c5e0 # shared.lock
     with:
       domain: caddy_mtls
       # The app whose config.yaml carries the same version as manifest.json.

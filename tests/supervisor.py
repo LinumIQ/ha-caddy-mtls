@@ -9,9 +9,7 @@ started apps only, and a change of an app's settings sets the fields it sends
 and keeps the others.
 """
 
-import asyncio
 from dataclasses import dataclass, field
-import re
 from typing import Any
 
 from aiohasupervisor import (
@@ -23,7 +21,6 @@ from aiohasupervisor import (
 )
 from aiohasupervisor.models import (
     AddonBoot,
-    AddonsConfigValidate,
     AddonsOptions,
     AddonState as SupervisorAppState,
     StoreAddRepository,
@@ -55,8 +52,6 @@ class App:
     """Show in sidebar: false after an installation, None without ingress."""
     schema: list[dict[str, Any]] | None = None
     """The UI schema of its options (`schema` of the app's info)."""
-    network: dict[str, int | None] | None = None
-    """Its container ports and their host ports (None: not published)."""
 
     @property
     def state(self) -> SupervisorAppState:
@@ -94,7 +89,6 @@ class InstalledInfo:
     auto_update: bool
     ingress_panel: bool | None
     schema: list[dict[str, Any]] | None
-    network: dict[str, int | None] | None = None
     available: bool = True
     hostname: str | None = None
     update_available: bool = False
@@ -139,21 +133,14 @@ class FakeSupervisor:
         """Calls that fail, by name, with the error the Supervisor gives."""
         self.refusals: dict[str, SupervisorError] = {}
         """Fields of a settings change (keys of the request body: "options",
-        "boot", "ingress_panel", ...) the Supervisor refuses, with its error;
-        the call is recorded and changes nothing."""
+        "ingress_panel") the Supervisor refuses, with its error; the call is
+        recorded and changes nothing."""
         self.slow_repository: int | None = None
         """Adding a repository outlasts the client's timeout; its apps reach
         the store after this many reads of the store."""
         self.slow_start: int | None = None
         """A start outlasts the client's timeout; the app starts after this
-        many reads of its state. A restart is answered while the app still
-        starts (the Supervisor's own wait of 120 s ended)."""
-        self.restart_seconds = 0.0
-        """How long the Supervisor takes to answer a restart."""
-        self.start_error = False
-        """The app's next restart ends in the state error (answered as done)."""
-        self.verdict: str | None = None
-        """The message of the options check refusing every set; None: valid."""
+        many reads of its state."""
         self.pending_repository: str | None = None
         self.calls: list[tuple[Any, ...]] = []
         self.store = _Store(self)
@@ -274,18 +261,6 @@ class _Addons:
             auto_update=app.auto_update,
             ingress_panel=app.ingress_panel,
             schema=app.schema,
-            network=None if app.network is None else dict(app.network),
-        )
-
-    async def addon_config_validate(
-        self, slug: str, config: dict[str, Any]
-    ) -> AddonsConfigValidate:
-        sv = self._sv
-        sv.call("addons.addon_config_validate", slug, dict(config))
-        self._app(slug)
-        # The bare set of options is checked; nothing is stored
-        return AddonsConfigValidate(
-            message=sv.verdict or "", valid=sv.verdict is None, pwned=False
         )
 
     async def set_addon_options(self, slug: str, options: AddonsOptions) -> None:
@@ -299,15 +274,6 @@ class _Addons:
                 raise error
         if "options" in body:
             app.options = dict(body["options"] or {})
-        if "boot" in body:
-            app.boot = AddonBoot(body["boot"])
-        if "watchdog" in body:
-            app.watchdog = body["watchdog"]
-        if "auto_update" in body:
-            app.auto_update = body["auto_update"]
-        if "network" in body:
-            # A partial map replaces every stored host port (apps/app.py)
-            app.network = dict(body["network"] or {})
         if "ingress_panel" in body and app.ingress_panel is not None:
             # An app without ingress keeps reporting None (apps/app.py)
             app.ingress_panel = body["ingress_panel"]
@@ -320,107 +286,6 @@ class _Addons:
             app.startup_reads = self._sv.slow_start
             raise SupervisorTimeoutError(TIMEOUT)
         self._sv.start(slug)
-
-    async def stop_addon(self, slug: str) -> None:
-        self._sv.call("addons.stop_addon", slug)
-        self._sv.stop(self._app(slug).slug)
-
-    async def restart_addon(self, slug: str) -> None:
-        # Stop, then start; answered once the start is decided (no timeout
-        # on the client's side)
-        sv = self._sv
-        sv.calls.append(("addons.restart_addon", slug))
-        app = self._app(slug)
-        app.started = False
-        if sv.slow_start is not None:
-            # Its container runs, its health check has not passed
-            app.startup_reads = sv.slow_start
-        if sv.restart_seconds:
-            await asyncio.sleep(sv.restart_seconds)
-        if (error := sv.failures.get("addons.restart_addon")) is not None:
-            app.startup_reads = 0
-            raise error
-        if sv.slow_start is not None:
-            return
-        if sv.start_error:
-            app.failed = True
-        else:
-            sv.start(slug)
-
-
-# One element of an option's type in config.yaml (supervisor apps/options.py,
-# RE_SCHEMA_ELEMENT)
-_ELEMENT = re.compile(
-    r"^(?P<type>bool|email|url|port|device|str|password|int|float|match|list)"
-    r"(?:\((?P<arguments>.*)\))?(?P<optional>\?)?$"
-)
-_UI_TYPES = {
-    "str": ("string", None),
-    "password": ("string", "password"),
-    "email": ("string", "email"),
-    "url": ("string", "url"),
-    "match": ("string", None),
-    "int": ("integer", None),
-    "port": ("integer", None),
-    "float": ("float", None),
-    "bool": ("boolean", None),
-    "list": ("select", None),
-    "device": ("select", None),
-}
-
-
-def ui_schema(schema: dict[str, Any]) -> list[dict[str, Any]]:
-    """Return the UI schema the Supervisor makes of config.yaml's schema.
-
-    As `UiOptions` (supervisor apps/options.py): name, required or optional,
-    type, format, the choices of a list(...), multiple for a list of one
-    element, lengthMin and lengthMax from a range, a nested set as type
-    "schema"; no pattern, no default.
-    """
-    result: list[dict[str, Any]] = []
-    for name, value in schema.items():
-        multiple = isinstance(value, list)
-        element = value[0] if multiple else value
-        if isinstance(element, dict):
-            result.append(
-                {
-                    "name": name,
-                    "type": "schema",
-                    "optional": True,
-                    "multiple": multiple,
-                    "schema": ui_schema(element),
-                }
-            )
-            continue
-        match = _ELEMENT.match(element)
-        assert match is not None, element
-        kind, form = _UI_TYPES[match["type"]]
-        node: dict[str, Any] = {"name": name}
-        if multiple:
-            node["multiple"] = True
-        arguments = match["arguments"]
-        if arguments is not None and match["type"] in (
-            "str",
-            "password",
-            "int",
-            "float",
-        ):
-            low, _, high = arguments.partition(",")
-            if low:
-                node["lengthMin"] = float(low)
-            if high:
-                node["lengthMax"] = float(high)
-        node["optional" if match["optional"] else "required"] = True
-        node["type"] = kind
-        if form is not None:
-            node["format"] = form
-        if match["type"] == "list":
-            node["options"] = arguments.split("|")
-        elif match["type"] == "device":
-            # The devices of the system: none here
-            node["options"] = []
-        result.append(node)
-    return result
 
 
 class _Discovery:

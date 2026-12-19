@@ -13,9 +13,9 @@ before certificates expire.
 This repository holds two parts:
 
 - **the app**, which does the work: the proxy, the certificates and the panel;
-- **the integration** (optional), which installs, configures and starts the app for you,
-  shows the certificates' state as entities that you can use on dashboards and in
-  automations, and puts the app's switches and settings on its own pages.
+- **the integration** (optional), which installs and starts the app for you and shows its
+  state (the certificates, the connection to Home Assistant) as entities that you can use on
+  dashboards and in automations.
 
 The app works without the integration.
 
@@ -24,6 +24,20 @@ Supervisor), on a 64-bit ARM (aarch64) or x86-64 (amd64) machine; a domain that 
 your public IP address; port forwarding on your router from the public ports 443 and 80
 (80 is not needed with a DNS challenge) to the app's host ports, 8443 and 8080 by default.
 The app's documentation explains all of this step by step.
+
+## Why an app and an integration?
+
+Home Assistant has two places to install from. The app store (**Settings > Apps**) installs
+apps: programs that run beside Home Assistant, each in its own container. The Marketplace
+installs integrations, which run inside Home Assistant; it does not install apps.
+
+The app does the work: the proxy, the certificates, the panel. The integration is how Caddy
+mTLS Proxy is listed in the Marketplace: its setup installs and starts the app in one dialog,
+and afterwards it shows the app's state as entities for dashboards and automations.
+
+Installed on its own, the app does all it does with the integration. Either way, its own
+page, **Settings > Apps > Caddy mTLS Proxy**, is where its settings and its start behaviour
+are (see [Web interface, settings and start](#web-interface-settings-and-start)).
 
 ## Install with the Marketplace (recommended)
 
@@ -47,8 +61,9 @@ Needs Home Assistant 2026.11 or newer.
    Devices & services > Add integration**. It continues from the state the app is in (see
    [the app's documentation](caddy-mtls/DOCS.md#the-integrations-setup-stopped-before-it-finished)).
 3. Finish the last dialog (**Skip and finish**, or **Finish** once you have changed the
-   name or the area); its text links to the app's panel. Home Assistant opens the service's
-   page, where **Visit** opens the app's panel.
+   name or the area); its text links to the app's panel and to the tabs **Configuration**
+   and **Info** of the app's page. Home Assistant opens the service's page, where **Visit**
+   opens the app's panel.
 
 Then download the client certificates (see [Getting started](#getting-started)). If the app
 was installed before you set up the integration, the setup leaves its **Show in sidebar**
@@ -100,28 +115,30 @@ integration, and nothing takes the announcement. It does no harm (see
 
 ## Web interface, settings and start
 
-With the integration you do not need the app's page (**Settings > Apps > Caddy mTLS
-Proxy**); it stays, and it shows the same values.
+The app's own page, **Settings > Apps > Caddy mTLS Proxy**, holds its settings and its
+start behaviour, with the integration or without. The integration's setup links to it in
+its closing text.
 
-**How do I open the web interface?** Three ways: the sidebar entry **Caddy mTLS** (the
-switch **Show in sidebar** adds or removes it); **Visit** on the service's page
-(**Settings > Devices & services > Caddy mTLS Proxy**, then the service **Caddy mTLS
-Proxy**); or **Open the web interface** in the **Configure** dialog. Without the
-integration: **Open Web UI** on the app's page.
+**How do I open the web interface?** The sidebar entry **Caddy mTLS**, there while **Show
+in sidebar** is on (the integration's setup switches it on when it installs the app; when
+you install the app directly, Home Assistant leaves it off); **Visit** on the integration's
+service page (**Settings > Devices & services > Caddy mTLS Proxy**, then the service
+**Caddy mTLS Proxy**); the link in the setup's closing text; or **Open Web UI** on the app's
+page, shown while the app runs.
 
-**How do I change the settings?** With **Configure** on the integration's entry
-(**Settings > Devices & services > Caddy mTLS Proxy**): the app's options in sections, its
-host ports under **Network**, and the start settings. With **Restart the app after saving**
-on (the default while the app runs), changed options and ports take effect right away: the
-app restarts, which pauses access to Home Assistant through the proxy, and the dialog waits
-until it runs again. Without the integration: the app's
-**Configuration** tab (ports under **Network**).
+**How do I change the settings?** On the app's page, tab **Configuration**: the options,
+and the host ports under **Network**. The app reads them when it starts: when you **Save**
+while it runs, Home Assistant asks whether to restart it, and the changes take effect once
+it has restarted (meanwhile access to Home Assistant through the proxy pauses). The options
+are described in [the app's documentation](caddy-mtls/DOCS.md#configuration). The warning
+days before a certificate expires, a list of numbers, are set with **Edit in YAML** in that
+tab's menu (see [Expiration Notifications](caddy-mtls/DOCS.md#expiration-notifications)).
 
-**How do I choose whether the app starts with Home Assistant?** With the switch **Start
-on boot** on the service's page (or in **Configure**, section **Start and sidebar**): on,
-the Supervisor starts the app when the machine starts; off, the app runs only once you
-start it, with the switch **App**. Without the integration: the same switch on the app's
-page.
+**How do I choose whether the app starts with Home Assistant?** With **Start on boot** on
+the app's page, tab **Info**: on, the Supervisor starts the app when the machine starts;
+off, the app runs only once you start it there (**Start**). Beside it are **Watchdog** (the
+Supervisor restarts the app after a crash or when its health check fails), **Auto update**
+(the Supervisor installs a new version of the app by itself) and **Show in sidebar**.
 
 ## What the integration shows
 
@@ -138,26 +155,15 @@ One service, **Caddy mTLS Proxy**, with these entities:
 | Next client certificate expiry | when the next client certificate expires |
 | Connection to Home Assistant | whether the app reaches Home Assistant, and whether Home Assistant gets the visitors' own addresses |
 
-and, in the card **Configuration** of the service's page, these switches:
-
-| Switch | What it does |
-|---|---|
-| App | starts and stops the app |
-| Start on boot | on: the Supervisor starts the app when the machine starts; off: the app runs only once it is started |
-| Watchdog | on: the Supervisor restarts the app after a crash or when its health check fails |
-| Auto update | on: the Supervisor installs a new version of the app by itself, a day after it was published |
-| Show in sidebar | the app's panel as the sidebar entry **Caddy mTLS** |
-
-The last four are the switches of the app's page, with the same values. Only administrators
-can change them, as there; an automation can as well. **Configure** on the integration's
-entry holds the app's options, its host ports and the same four settings (see
-[Web interface, settings and start](#web-interface-settings-and-start)).
+The integration has no switches and no settings of its own: the app's settings and its
+switches **Start on boot**, **Watchdog**, **Auto update** and **Show in sidebar** are on the
+app's page (see [Web interface, settings and start](#web-interface-settings-and-start)).
 
 The integration checks the app every 30 seconds. A stopped app is a normal state: *Running*
-and **App** are off, the switches stay available, and the other entities are unavailable
-until the app runs again. Removing the integration leaves the app installed and running.
-The integration's diagnostics download (on its page under **Settings > Devices & services**)
-shows the start settings and never contains the app's token or its options.
+is off and the other entities are unavailable until the app runs again. Removing the
+integration leaves the app installed and running. The integration's diagnostics download
+(on its page under **Settings > Devices & services**) shows the start settings and never
+contains the app's token or its options.
 
 Home Assistant's own Supervisor integration has an entity named *Running* for every app too
 (disabled unless you enable it), so the entity ID of one of the two gets a suffix such as

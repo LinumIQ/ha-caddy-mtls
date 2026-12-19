@@ -131,6 +131,8 @@ def assert_entry_created(
 
     The dialog shows create_entry.in_sidebar when this setup installed the
     app and put it in the sidebar, else create_entry.default (no description).
+    Both link to the app's web interface and to the tabs Info and
+    Configuration of the app's page, all by the entry's app ID.
     """
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["title"] == PRODUCT.name
@@ -138,7 +140,10 @@ def assert_entry_created(
     assert result["result"].unique_id == DOMAIN
     assert result["description"] == ("in_sidebar" if in_sidebar else None)
     placeholders = result["description_placeholders"]
-    assert placeholders["web_ui_path"] == f"/app/{data['slug']}"
+    slug = data["slug"]
+    assert placeholders["web_ui_path"] == f"/app/{slug}"
+    assert placeholders["app_info_path"] == f"/config/app/{slug}/info"
+    assert placeholders["app_config_path"] == f"/config/app/{slug}/config"
     assert placeholders["panel_title"] == PRODUCT.panel_title
 
 
@@ -188,21 +193,58 @@ async def test_sidebar_refused(
     """A refused sidebar entry costs only the entry: the setup goes on.
 
     The closing text is then the one that says how to open the web interface.
+    The Supervisor's message is cut before ". Got ", as every message of a
+    settings change: no value of it reaches the log or the dialog.
     """
-    supervisor.refusals["ingress_panel"] = SupervisorError("Supervisor restarts")
+    caplog.set_level(logging.DEBUG)
+    value = "invented-option-value-0123456789"
+    supervisor.refusals["ingress_panel"] = SupervisorError(
+        f"Supervisor restarts. Got {{'note': '{value}'}}"
+    )
 
-    result = await submit(hass, await start_user_flow(hass), {})
-    result = await finish_progress(hass, result, "install_app")
-    result = await answer_options(hass, result)
-    result = await finish_progress(hass, result, "start_app")
-    result = await finish_progress(hass, result, "wait_for_app")
+    results = [await start_user_flow(hass)]
+    results.append(await submit(hass, results[-1], {}))
+    results.append(await finish_progress(hass, results[-1], "install_app"))
+    results.append(await answer_options(hass, results[-1]))
+    results.append(await finish_progress(hass, results[-1], "start_app"))
+    results.append(await finish_progress(hass, results[-1], "wait_for_app"))
 
-    assert_entry_created(result)
+    assert_entry_created(results[-1])
     assert SIDEBAR_WRITE in writes(supervisor)
     assert supervisor.apps[PRODUCT.app_id].ingress_panel is False
     assert supervisor.apps[PRODUCT.app_id].started
     assert "could not be added to the sidebar" in caplog.text
     assert "Supervisor restarts" in caplog.text
+    assert value not in caplog.text
+    assert value not in str(results)
+
+
+@pytest.mark.parametrize("installed_before", [False, True])
+async def test_closing_text_links_to_the_app_page(
+    hass: HomeAssistant, supervisor: FakeSupervisor, installed_before: bool
+) -> None:
+    """The closing text links to the tabs Info and Configuration of the app's page.
+
+    On both paths of the setup: it installed the app, or the app was installed
+    and running before. The frontend's paths are /config/app/<app ID>/<tab>
+    (supervisor-app-router.ts).
+    """
+    if installed_before:
+        supervisor.install(PRODUCT.app_id, started=True, **FORM_OPTIONS)
+        result = await start_user_flow(hass)
+    else:
+        result = await submit(hass, await start_user_flow(hass), {})
+        result = await finish_progress(hass, result, "install_app")
+        result = await answer_options(hass, result)
+        result = await finish_progress(hass, result, "start_app")
+        result = await finish_progress(hass, result, "wait_for_app")
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["description"] == (None if installed_before else "in_sidebar")
+    assert result["data"]["slug"] == PRODUCT.app_id
+    placeholders = result["description_placeholders"]
+    assert placeholders["app_info_path"] == f"/config/app/{PRODUCT.app_id}/info"
+    assert placeholders["app_config_path"] == f"/config/app/{PRODUCT.app_id}/config"
 
 
 async def test_repository_added_before(

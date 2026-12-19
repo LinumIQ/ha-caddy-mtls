@@ -35,43 +35,25 @@ tests/                 the integration's tests (pytest)
 The integration's own files are short: what both integrations share is the copy
 `companion/` ("Shared files").
 
-- `const.py`: the `Product` (names, repository, the options the setup asks for,
-  `panel_title` equal to `panel_title` in `caddy-mtls/config.yaml`) and `OPTIONS_LAYOUT`,
-  how **Configure** (the options flow of `companion/options_flow.py`) arranges the app's
-  options. *Sections* (`OptionSection`) are the form's sections in their order, each with
-  its option keys; the first is open, and so is a section that holds an error. *Hidden*
-  options are never shown and always kept as they are (none here; the tunnel hides its
-  development overrides). *Rules* (`OptionRule`) add what the Supervisor's description of
-  the options lacks: a pattern with its form error (the `match(...)` of `config.yaml`, or a
-  rule the app checks itself: the domain and the e-mail address as the setup checks them,
-  the header key as `headerauth.py` does, which `tests/test_option_rules.py` compares) or
-  "this integer is a port". A pattern is not applied to a value the app holds already (an
-  untouched field never blocks a save) or to a `!secret` reference; the Supervisor's check
-  of the complete set still sees both. The form itself is built from the installed app's
-  option schema, so it offers what that app accepts: an option the layout does not place (a
-  newer app under an older integration) appears by itself under **More settings**, under
-  its key; one the installed app lacks is left out. Here, `tests/test_translations.py`
-  keeps the layout and `config.yaml` equal: every option is in exactly one section or
-  hidden, every `match(...)` has a rule with the same pattern, every `port` a port rule, and
-  every placed option has its label `options.step.init.sections.<section>.data.<option>` in
-  `translations/en.json` (a `list(...)` option also `selector.<option>.options.<value>` for
-  each choice). A new app option therefore comes with its place and its texts.
-- `switch.py`: the platform `switch`. `async_add_switches` of `companion/switch.py` adds
-  **App**, **Start on boot**, **Watchdog**, **Auto update** and **Show in sidebar**;
-  `PARALLEL_UPDATES = 0`, because a start can take a minute and each switch is a Supervisor
-  call of its own.
+- `const.py`: the `Product` (names, repository, the options the setup asks for: the domain
+  and the e-mail address, `panel_title` equal to `panel_title` in `caddy-mtls/config.yaml`)
+  and the states the sensors know.
 - `binary_sensor.py`, `sensor.py`: the entities read from the app's status payload.
-- `translations/en.json`, `icons.json`: every text and icon of the setup, Configure, the
-  entities and the errors; `tests/test_translations.py` checks that each one exists.
+- `translations/en.json`, `icons.json`: every text and icon of the setup, the entities and
+  the errors; `tests/test_translations.py` checks that each one exists.
+
+The integration has no switches and no options flow: the app's settings, host ports and
+start settings are on the app's own page ("The integration does not repeat the app's page"
+below).
 
 Most of `tests/` is word for word the same in both product repositories: `conftest.py`,
 `supervisor.py` (the fake Supervisor), `test_config_flow.py`, `test_core.py`, `test_init.py`,
-`test_options_flow.py`, `test_switch.py`, `test_translations.py` and the requirements
-files. They test the shared `companion/` code, which has no tests in ha-shared, with each
-product's own values (`tests/const.py`, `tests/__init__.py`, the product's `config.yaml`); a
-case that does not apply to a product has an empty parameter set and is skipped. Change
-them in both repositories alike. `test_app_options.py` (the setup's options step) exists
-only here, `test_diagnostics.py` and `test_entities.py` differ per product.
+`test_translations.py` and the requirements files. They test the shared `companion/` code,
+which has no tests in ha-shared, with each product's own values (`tests/const.py`,
+`tests/__init__.py`, the product's `config.yaml`); a case that does not apply to a product has
+an empty parameter set and is skipped. Change them in both repositories alike.
+`test_app_options.py` (the setup's options step) exists only here, `test_diagnostics.py` and
+`test_entities.py` differ per product.
 
 ## Rules that come from Home Assistant
 
@@ -83,23 +65,40 @@ only here, `test_diagnostics.py` and `test_entities.py` differ per product.
 - **Exactly one folder under `custom_components/`**, and the whole repository stays far
   below 100 MiB / 50,000 files (Marketplace limits).
 - **Options.** An option is readable from `/data/options.json` only when it is defined in
-  `config.yaml` (`options` and `schema`). All persistent data lives in `/data`.
+  `config.yaml` (`options` and `schema`). All persistent data lives in `/data`. A new app
+  option needs two things in the same change: its entry in `config.yaml` (the schema, and a
+  default under `options:` only if the option must never be unset: the Supervisor merges a
+  default back in, so it can never be removed again) and its name and description in
+  `caddy-mtls/translations/en.yaml`, which the app's **Configuration** tab shows. That tab
+  shows a list of numbers as one number field and cannot set it; such an option's
+  description names **Edit in YAML** (as `cert_expiry_warn_days` does).
 - **Ingress panel.** Every URL stays relative (the panel is served under Home Assistant's
   ingress path) and nothing is loaded from another host.
 - **App ↔ integration.** The integration reads the app's `GET /integration/v1/status` with
   the token the app announces through the Supervisor's discovery. Released apps and
   integrations stay in the field: the payload only grows, and both sides ignore keys they do
   not know.
+- **The integration does not repeat the app's page.** The app's settings, host ports and
+  start settings (**Start on boot**, **Watchdog**, **Auto update**, **Show in sidebar**)
+  exist once, in the Supervisor, and Home Assistant shows them on the app's own page
+  (**Settings > Apps > Caddy mTLS Proxy**, tabs **Info** and **Configuration**), for an app
+  installed with the integration or without. The integration adds no second set of controls
+  for them (no switch, no options flow); it links to that page (the setup's closing text
+  links to both tabs) and shows the app's state as entities. The setup asks only for the
+  start options the app cannot start without, and switches **Show in sidebar** on once, on
+  the path that installs the app. ha-shared's `AGENTS.md` has the reasons.
 - **No option value in a message or a log line.** The Supervisor answers refused options
   with a message that ends in `. Got {...}`: the submitted set, passwords included; a start
   answers stored options it refuses the same way. `supervisor_message` of
   `companion/supervisor.py`, which every Supervisor message passes, cuts it before the
   values; every message from validating or saving options also goes through
-  `options_message` (or `scrub_options_message` for a text), which removes the values of
-  password options. An error that passes on the message of a start, a restart or an options
-  call is raised `from None`, so that no traceback prints the Supervisor's own error. No
-  option value goes into a log line at any level, the coordinator's data or the
-  diagnostics.
+  `options_message`, which removes the values of password options. An error that passes on
+  the message of a start or an options call is raised `from None`, so that no traceback
+  prints the Supervisor's own error. This applies to the setup: its options step (the
+  domain and the e-mail address are checked and saved with the app's other options, the DNS
+  API token and the header key among them), its start of the app, and the call that
+  switches on **Show in sidebar** after an installation. No option value goes into a log
+  line at any level, the coordinator's data or the diagnostics.
 - Home Assistant's own documentation for apps and integrations is the reference
   (developers.home-assistant.io); read the current pages, not memory: 2026 renamed add-ons
   to apps and introduced the Marketplace.
